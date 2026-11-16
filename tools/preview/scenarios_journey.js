@@ -227,7 +227,7 @@ module.exports = {
         const m = document.getElementById('sfbTransitModal');
         return { open: m.style.display === 'block', title: document.getElementById('sfbTransitTitle').innerText, tel: (m.querySelector('a[href^="tel:"]') || { getAttribute: () => '' }).getAttribute('href'), text: m.innerText.replace(/\s+/g, ' '), pkgs: m.querySelectorAll('.transit-pkg-card').length, actions: m.querySelectorAll('.transit-action-btn').length };
       });
-      check('on the road: the window gives the rider’s phone and plate and lists his packages, with nothing to press', win.open && /Peter Okello/.test(win.title) && win.tel === 'tel:+256700900000' && win.text.includes('UFB 204K') && win.pkgs === 2 && win.actions === 0, win);
+      check('on the road: the window gives the rider’s phone and plate and lists his packages, each with the three buttons our riders have', win.open && /Peter Okello/.test(win.title) && win.tel === 'tel:+256700900000' && win.text.includes('UFB 204K') && win.pkgs === 2 && win.actions === 6, win);
       await shot('road-window');
       // the trip ends: the packages leave transit
       await page.evaluate(() => { const S = window.__STUB_DATA; return firebase.database().ref('Shoppers/transit/safeboda').set(null); });

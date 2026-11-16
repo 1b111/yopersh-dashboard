@@ -13266,10 +13266,16 @@ if(document.readyState !== 'loading') mount();
      The panel above only lists riders whose key is a phone number, so
      packages under transit/safeboda never appeared there.
 
-     Read-only on purpose. A SafeBoda trip is finished by SafeBoda: when the
-     rider ends it, the server files the delivery and clears the package from
-     transit. Completing or returning it from here would leave the trip and
-     the package telling different stories.
+     A SafeBoda trip is normally finished by SafeBoda: when the rider ends it,
+     the server files the delivery and clears the package from transit.
+     When a rider goes offline or a trip is stuck, the window offers the same
+     buttons as our own riders' window (Complete as Delivered, Return to
+     Dispatch, Return to Store, Complete All as Delivered), added 2026-11-16.
+     Each is one write that also closes the trip on our side
+     (safeboda/trips/{id}/outcome), so a late SafeBoda update for it is only
+     noted by the server, never filed a second time. A return also asks
+     SafeBoda to cancel the trip when it is still open there, so no rider is
+     sent for packages that are back in the shop.
 
      Self-contained: its own listener, its own card and window. Nothing above
      this block was modified. -->
@@ -13283,11 +13289,21 @@ if(document.readyState !== 'loading') mount();
     .sfbt-rider b{font-size:14px;font-weight:600;color:var(--text,#0f1f33);}
     .sfbt-rider a{font-family:'JetBrains Mono','DM Mono',monospace;font-size:14px;font-weight:600;color:var(--navy-600,#1e4576);text-decoration:none;}
     .sfbt-note{padding:12px 18px 0;font-size:12px;color:var(--text-3,#64748b);line-height:1.5;}
+    .sfbt-busy{opacity:.5;pointer-events:none;}
+    .sfbt-warn{color:#b45309;}
+    body.role-sorters #sfbTransitAll, body.role-sorters .sfbt-actions{display:none !important;}
 </style>
 <script>
 (function(){
     var KEY = 'safeboda';
-    var S = { ref: null, path: '', pkgs: {}, openTrip: null };
+    var S = { ref: null, path: '', pkgs: {}, openTrip: null, busy: {} };
+    var FN = 'https://us-central1-kias-4c883.cloudfunctions.net/safeboda';
+    var TRIPS = 'Shoppers/safeboda/trips/';
+    // The statuses after which SafeBoda's own trip is over.
+    var ENDED = ['TRIP_ENDED', 'TRIP_CANCELLED', 'TRIP_REQUEST_UNMATCHED', 'TRIP_FAILED', 'TRIP_ABORTED'];
+    // Fields the move into transit added; a package going back loses them.
+    var TRANSIT_ONLY = ['deliveryProvider', 'safebodaTrackingId', 'transitGroupId', 'deliveryBoyName', 'deliveryBoyPhone',
+        'assignedAt', 'riderAcceptedAt', 'pickedUpByRiderAt', 'safebodaDriver', 'bikePlate', 'riderContact', 'needsAttention', 'abortedAt'];
 
     function esc(s){ return String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, function(m){ return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[m]; }); }
     function signedIn(){ try{ return typeof currentUser !== 'undefined' && !!currentUser && typeof currentBranchId !== 'undefined' && !!currentBranchId; }catch(e){ return false; } }
@@ -13315,7 +13331,10 @@ if(document.readyState !== 'loading') mount();
             t.phone = phone;
             t.plate = String(first.bikePlate || (drv.vehicle && drv.vehicle.sbNumber) || '');
             t.booked = first.assignedAt || '';
-            t.state = first.pickedUpByRiderAt ? 'On the way to the customer'
+            t.tracking = String(first.safebodaTrackingId || '');
+            t.group = String(first.transitGroupId || '');
+            t.state = first.status === 'aborted' ? 'SafeBoda stopped the trip after pickup'
+                    : first.pickedUpByRiderAt ? 'On the way to the customer'
                     : accepted ? 'Rider is coming to the shop'
                     : 'Finding a rider';
             t.customer = String(first.customerName || '');
@@ -13373,6 +13392,7 @@ if(document.readyState !== 'loading') mount();
         m.innerHTML =
             '<div class="modal-content" style="max-width:860px;">' +
               '<div class="modal-header"><h2 class="modal-title" id="sfbTransitTitle">SafeBoda</h2>' +
+                '<button type="button" class="action-btn" id="sfbTransitAll" style="background:var(--c-delivery);display:inline-flex;align-items:center;gap:6px;margin-left:auto;margin-right:10px;">' + ICON.tick.replace('12', '13').replace('12', '13') + 'Complete All as Delivered</button>' +
                 '<button class="close-btn" id="sfbTransitClose" aria-label="Close"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>' +
               '<div id="sfbTransitBody" style="max-height:65vh;overflow-y:auto;"></div>' +
             '</div>';
@@ -13380,6 +13400,13 @@ if(document.readyState !== 'loading') mount();
         function close(){ m.style.display = 'none'; S.openTrip = null; }
         m.querySelector('#sfbTransitClose').addEventListener('click', close);
         m.addEventListener('click', function(e){ if(e.target === m) close(); });
+        m.querySelector('#sfbTransitAll').addEventListener('click', function(){ act(S.openTrip, null, 'delivered'); });
+        // The body is redrawn on every change of the list, so its buttons are
+        // listened to here, once.
+        m.querySelector('#sfbTransitBody').addEventListener('click', function(e){
+            var b = e.target && e.target.closest ? e.target.closest('[data-sfb-act]') : null;
+            if(b) act(S.openTrip, b.getAttribute('data-pkg'), b.getAttribute('data-sfb-act'));
+        });
         return m;
     }
     function showTrip(tripId){
@@ -13395,9 +13422,14 @@ if(document.readyState !== 'loading') mount();
         var m = windowEl(), body = document.getElementById('sfbTransitBody');
         var t = null;
         list.forEach(function(x){ if(x.id === S.openTrip) t = x; });
+        var all = document.getElementById('sfbTransitAll');
+        if(all){
+            if(t && canAct() && t.pkgs.length > 1) all.style.removeProperty('display');
+            else all.style.setProperty('display', 'none', 'important');
+        }
         if(!t){
             document.getElementById('sfbTransitTitle').textContent = 'SafeBoda';
-            body.innerHTML = '<p style="padding:20px;color:var(--text-3);">This trip is no longer in transit. If it was delivered, it is now under Delivered.</p>';
+            body.innerHTML = '<p style="padding:20px;color:var(--text-3);">This trip is no longer in transit. Its packages are now under Delivered, or back in Dispatch or the Store.</p>';
             return;
         }
         document.getElementById('sfbTransitTitle').textContent = 'SafeBoda — ' + (t.rider || 'finding a rider');
@@ -13412,11 +13444,11 @@ if(document.readyState !== 'loading') mount();
                 '<div><span>Now</span><b>' + esc(t.state) + '</b></div>' +
                 '<div><span>Booked</span><b>' + esc(when(t.booked) || '—') + '</b></div>' +
             '</div>' +
-            '<div class="sfbt-note">SafeBoda finishes this trip: when the rider ends it, the packages move to Delivered by themselves. To cancel, use SafeBoda trips in the dispatch app.</div>' +
+            '<div class="sfbt-note">SafeBoda normally ends this trip itself and the packages then move to Delivered. If the rider went offline or the trip is stuck, finish it here. A return also asks SafeBoda to cancel the trip. Once a package is finished here, SafeBoda\u2019s later updates for this trip are only noted, so nothing is filed twice.</div>' +
             '<div style="padding:18px;"><div class="transit-pkg-grid">' + t.pkgs.map(function(p){
                 var staff = (typeof pkgStaff === 'function') ? pkgStaff(p) : (p.staff_id || '');
                 var order = (typeof pkgOrderId === 'function') ? pkgOrderId(p) : (p.sofdasOrderId || '');
-                return '<div class="transit-pkg-card">' +
+                return '<div class="transit-pkg-card' + (S.busy[p.packageId] ? ' sfbt-busy' : '') + '">' +
                     '<div class="transit-pkg-id">' + esc(p.packageId) + '</div>' +
                     '<div class="transit-pkg-info" style="margin-bottom:0;"><strong>Customer:</strong> ' + esc(p.customerName || '—') +
                     '<br><strong>Phone:</strong> ' + esc(p.customerPhone || '—') +
@@ -13424,12 +13456,203 @@ if(document.readyState !== 'loading') mount();
                     '<br><strong>Items:</strong> ' + esc(p.numberOfItems || 0) +
                     '<br><strong>Booked by:</strong> ' + esc(staff || '—') +
                     '<br><strong>Order:</strong> ' + (order ? '#' + esc(order) : '—') +
-                    '</div></div>';
+                    '</div>' + actionsHtml(p.packageId) + '</div>';
             }).join('') + '</div></div>';
         var copy = document.getElementById('sfbTransitCopy');
         if(copy) copy.addEventListener('click', function(){
             navigator.clipboard.writeText(t.phone).then(function(){ if(typeof toast === 'function') toast('Phone number copied', 'success'); })
                 .catch(function(){ if(typeof toast === 'function') toast('Copy failed', 'error'); });
+        });
+    }
+
+    // ── Finishing a trip from here ───────────────────────────────────────
+    var ICON = {
+        tick: '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>',
+        truck: '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="3" width="15" height="13"/><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>',
+        home: '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>'
+    };
+    function canAct(){ try{ return currentUserRole !== 'sorters'; }catch(e){ return true; } }
+    function who(){ try{ return String(currentUserName || currentUser || 'dashboard'); }catch(e){ return 'dashboard'; } }
+    function whoRole(){ try{ return String(currentUserRole || ''); }catch(e){ return ''; } }
+    function say(msg, type, ms){ if(typeof toast === 'function') toast(esc(msg), type, ms); }
+    function actionsHtml(id){
+        if(!canAct()) return '';
+        var a = esc(id);
+        return '<div class="transit-pkg-actions sfbt-actions">' +
+            '<button type="button" class="transit-action-btn to-deliver" data-sfb-act="delivered" data-pkg="' + a + '">' + ICON.tick + 'Complete as Delivered</button>' +
+            '<button type="button" class="transit-action-btn to-dispatch" data-sfb-act="dispatch" data-pkg="' + a + '">' + ICON.truck + 'Return to Dispatch</button>' +
+            '<button type="button" class="transit-action-btn to-store" data-sfb-act="store" data-pkg="' + a + '">' + ICON.home + 'Return to Store</button>' +
+        '</div>';
+    }
+
+    function tripOf(tripId){
+        var t = null;
+        trips().forEach(function(x){ if(x.id === tripId) t = x; });
+        return t;
+    }
+
+    // What the person is asked before anything is written.
+    function question(t, ids, action, trip){
+        var one = ids.length === 1 ? (ids[0] + ' for ' + (t.pkgs.filter(function(p){ return p.packageId === ids[0]; })[0] || {}).customerName) : ('ALL ' + ids.length + ' package(s)');
+        var rider = t.rider || 'the SafeBoda rider';
+        var rest = t.pkgs.length - ids.length;
+        var tail = rest > 0
+            ? ' The other ' + rest + ' package(s) on this trip will then also need finishing here: SafeBoda\u2019s updates for this trip will only be noted from now on.'
+            : '';
+        if(action === 'delivered'){
+            return { title: ids.length > 1 ? 'Complete All Deliveries' : 'Complete Delivery', ok: ids.length > 1 ? 'Complete All' : 'Complete',
+                text: 'Mark ' + one + ' as Delivered by ' + rider + '?' + tail };
+        }
+        var where = action === 'dispatch' ? 'Dispatch' : 'Store';
+        var manual = (trip && trip.manual) || {};
+        var delivered = Object.keys(manual).some(function(k){ return manual[k] && manual[k].action === 'delivered'; });
+        var openThere = !!trip && ENDED.indexOf(String(trip.status || '')) === -1;
+        var cancel = (rest > 0 || delivered || !openThere) ? '' : ' SafeBoda will be asked to cancel the trip so no rider is sent.';
+        return { title: 'Return Package', ok: 'Return', text: 'Return ' + one + ' to ' + where + '?' + cancel + tail };
+    }
+
+    function act(tripId, pkgId, action){
+        if(!canAct()){ say('Sorters have read-only access', 'warning'); return; }
+        var t = tripOf(tripId);
+        if(!t){ say('This trip is no longer in transit.', 'warning'); return; }
+        var ids = pkgId ? [pkgId] : t.pkgs.map(function(p){ return p.packageId; });
+        ids = ids.filter(function(id){ return !S.busy[id]; });
+        if(!ids.length) return;
+        // The trip record says whether SafeBoda still has it open, so the question
+        // says exactly what will happen.
+        (t.tracking ? database.ref(TRIPS + t.tracking).once('value').then(function(snap){ return snap.val() || null; }) : Promise.resolve(null))
+        .then(function(trip){
+            var q = question(t, ids, action, trip);
+            return typeof showConfirm === 'function' ? showConfirm(q.title, q.text, q.ok, false) : window.confirm(q.text);
+        }).then(function(yes){
+            if(!yes) return;
+            ids.forEach(function(id){ S.busy[id] = true; });
+            paint();
+            return finish(t, ids, action).then(function(r){
+                ids.forEach(function(id){ delete S.busy[id]; });
+                var n = r.done.length;
+                if(action === 'delivered'){
+                    say(n + ' package(s) completed as delivered', 'success');
+                    r.done.forEach(function(id){
+                        var p = r.records[id] || {};
+                        if(typeof sendCompletionSms === 'function') sendCompletionSms(p.customerPhone, p.customerName, 'delivery');
+                    });
+                } else {
+                    say(n + ' package(s) returned to ' + (action === 'dispatch' ? 'dispatch' : 'the store'), 'success');
+                }
+                if(typeof fetchPackages === 'function') try{ fetchPackages(); }catch(e){}
+                if(r.cancel) cancelTrip(r.tracking);
+            });
+        }).catch(function(err){
+            ids.forEach(function(id){ delete S.busy[id]; });
+            paint();
+            say('Error: ' + (err && err.message ? err.message : err), 'error');
+        });
+    }
+
+    // One write for everything: the step records, the package leaving transit,
+    // and the trip closed on our side.
+    function finish(t, ids, action){
+        var transitPath = bp('transit/' + KEY);
+        var tid = t.tracking;
+        return Promise.all([
+            tid ? database.ref(TRIPS + tid).once('value') : Promise.resolve(null),
+            database.ref(transitPath).once('value')
+        ]).then(function(res){
+            var trip = res[0] ? (res[0].val() || null) : null;
+            var live = res[1].val() || {};
+            // Read again just now: anything SafeBoda or someone else has finished is left alone.
+            var still = ids.filter(function(id){ return live[id] && typeof live[id] === 'object'; });
+            if(!still.length) throw new Error('These packages are no longer in transit. They may have been finished already.');
+            var df = getCurrentDateFormats(), at = new Date().toISOString(), u = {}, records = {};
+            var copies = (trip && trip.packages && typeof trip.packages === 'object') ? trip.packages : {};
+            var manual = Object.assign({}, (trip && trip.manual) || {});
+            still.forEach(function(id){
+                var p = live[id];
+                if(action === 'delivered'){
+                    var riderKey = t.phone || KEY, name = t.rider || 'SafeBoda rider';
+                    var rec = Object.assign({}, p, {
+                        packageId: id, status: 'delivered', deliveredAt: at, timestamp: at,
+                        riderContact: riderKey, deliveryBoyPhone: riderKey, deliveredBy: riderKey, deliveryBoyName: name,
+                        bikePlate: t.plate || null, deliveryProvider: KEY, safebodaTrackingId: tid || null,
+                        // who pressed the button, as for our own riders
+                        confirmedBy: who(), confirmedByRole: whoRole(), completedVia: 'dashboard',
+                        handlerName: name, handlerRole: 'rider', completedBy: name,
+                        needsAttention: null
+                    });
+                    records[id] = rec;
+                    u[bp('deliveries/daily/' + df.today + '/' + id)] = rec;
+                    u[bp('deliveries/weekly/' + df.week + '/' + id)] = rec;
+                    u[bp('deliveries/monthly/' + df.month + '/' + id)] = rec;
+                    u[bp('deliveries/annual/' + df.year + '/' + id)] = rec;
+                } else {
+                    // Back as it was before the booking (the trip keeps that copy),
+                    // with anything newer from the transit record (a balance, an address).
+                    var orig = (copies[id] && typeof copies[id] === 'object') ? copies[id] : {};
+                    var base = Object.assign({}, p);
+                    TRANSIT_ONLY.forEach(function(k){ delete base[k]; });
+                    base = Object.assign({}, orig, base, {
+                        packageId: id,
+                        staff_id: orig.staff_id || base.staff_id || '',
+                        staff_role: orig.staff_role || base.staff_role || '',
+                        returnedBy: who(), returnedByRole: whoRole(), returnedAt: at,
+                        safebodaReturnedAt: at, safebodaLastTrackingId: tid || null, safebodaLastOutcome: 'RETURNED_FROM_DASHBOARD'
+                    });
+                    if(action === 'dispatch'){
+                        base.status = orig.status || 'out_for_delivery';
+                        u[bp('dispatch/' + id)] = base;
+                    } else {
+                        // the same records our own riders' Return to Store writes
+                        base.status = 'in_store'; base.date = df.today; base.timestamp = at;
+                        u[bp('packages/' + id)] = base;
+                        u[bp('packages/daily/' + df.today + '/' + id)] = base;
+                        u[bp('packages/weekly/' + df.week + '/' + id)] = base;
+                        u[bp('packages/monthly/' + df.month + '/' + id)] = base;
+                        u[bp('packages/yearly/' + df.year + '/' + id)] = base;
+                    }
+                    records[id] = base;
+                }
+                u[transitPath + '/' + id] = null;
+                if(tid){
+                    manual[id] = { action: action, at: at, by: who(), byRole: whoRole() };
+                    u[TRIPS + tid + '/manual/' + id] = manual[id];
+                }
+            });
+            var left = Object.keys(live).filter(function(id){
+                return still.indexOf(id) === -1 && live[id] && String(live[id].safebodaTrackingId || live[id].transitGroupId || '') === String(tid || t.group);
+            });
+            var anyDelivered = Object.keys(manual).some(function(k){ return manual[k] && manual[k].action === 'delivered'; });
+            if(trip && (!trip.outcome || trip.outcome === 'aborted')){
+                // From here the server only notes SafeBoda's updates for this trip.
+                u[TRIPS + tid + '/outcome'] = anyDelivered ? 'delivered' : 'returned_to_dispatch';
+                u[TRIPS + tid + '/endedAt'] = at;
+                u[TRIPS + tid + '/closedFromDashboard'] = { at: at, by: who(), byRole: whoRole(), previousOutcome: trip.outcome || null, safebodaStatus: trip.status || null };
+            }
+            if(t.group && !left.length) u[bp('transit/groups/' + t.group + '/status')] = anyDelivered ? 'delivered' : 'cancelled';
+            var openThere = !!trip && ENDED.indexOf(String(trip.status || '')) === -1;
+            return database.ref().update(u).then(function(){
+                return { done: still, records: records, tracking: tid, cancel: !!tid && action !== 'delivered' && !left.length && !anyDelivered && openThere };
+            });
+        });
+    }
+
+    // The packages are back in the shop: SafeBoda must not send a rider for them.
+    function cancelTrip(tid){
+        var short = tid.slice(0, 8);
+        database.ref('Shoppers/settings/safeboda/appKey').once('value').then(function(snap){
+            return fetch(FN, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'x-app-key': String(snap.val() || '').trim() },
+                body: JSON.stringify({ action: 'cancel', trackingId: tid, reason: 'Packages returned from the dashboard by ' + who() })
+            });
+        }).then(function(r){ return r.json(); }).then(function(j){
+            var ok = !!(j && j.ok);
+            var said = ok ? 'cancelled' : String((j && j.data && (j.data.message || j.data.code)) || (j && (j.message || j.code)) || 'no answer');
+            database.ref(TRIPS + tid + '/cancelFromDashboard').set({ at: new Date().toISOString(), by: who(), ok: ok, answer: said }).catch(function(){});
+            if(ok) say('SafeBoda cancelled trip ' + short + '.', 'success');
+            else say('SafeBoda did not cancel trip ' + short + ' (it said: ' + said + '). Ask SafeBoda to cancel it so no rider is sent.', 'warning', 12000);
+        }).catch(function(e){
+            say('Could not reach SafeBoda to cancel trip ' + short + '. Ask SafeBoda to cancel it so no rider is sent.', 'warning', 12000);
         });
     }
 

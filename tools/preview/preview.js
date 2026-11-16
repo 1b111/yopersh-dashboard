@@ -194,6 +194,12 @@ function installMocks(seed, variant) {
     if (variant.offline) throw new TypeError('Failed to fetch');
     const id = parseInt(body.branchId, 10) || 1;
     if (body.action === 'adminStatus') return answer({ ok: true, status: 200, data: status(id) });
+    if (body.action === 'cancel') {
+      (window.__SFB_CANCELS = window.__SFB_CANCELS || []).push(body);
+      return variant.cancelFails
+        ? answer({ ok: false, status: 500, data: { code: 'INTERNAL_SERVICE_FAILURE', message: 'failed to cancel trip' } })
+        : answer({ ok: true, status: 200, data: {} });
+    }
     if (body.action === 'resolveLink') {
       const m = /(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/.exec(String(body.text));
       if (/goo\.gl/.test(String(body.text))) return answer({ ok: true, status: 200, data: { lat: 0.3135946, lng: 32.5836749 } });

@@ -210,3 +210,4 @@ Object.assign(module.exports, require('./scenarios_tables.js'));
 Object.assign(module.exports, require('./scenarios_real.js'));
 Object.assign(module.exports, require('./scenarios_journey.js'));
 Object.assign(module.exports, require('./scenarios_debug2.js'));
+Object.assign(module.exports, require('./scenarios_road.js'));
