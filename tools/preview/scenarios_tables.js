@@ -125,7 +125,8 @@ module.exports = {
       await page.evaluate(() => openAllDispatchedModal('year'));
       await sleep(900);
       check('all dispatched: first screenful', (await rows(page, 'allDispatchedTableBody')) === 120, await rows(page, 'allDispatchedTableBody'));
-      const picked = await count(page, 'picked_up', 'year');
+      // the year's pickup list is no longer held by the front page (it is downloaded when its own table opens), so count it in the database
+      const picked = await page.evaluate(async () => { const snap = await firebase.database().ref('Shoppers/pickups/annual/' + new Date().getFullYear()).once('value'); let n = 0; snap.forEach((c) => { const v = c.val(); if (v && v.packageId && v.customerName !== undefined) n++; }); return n; });
       check('all dispatched: the line under the table', (await bar(page, 'allDispatchedTableBody')).startsWith('Showing the first 120 of ' + fmt(picked + delivered) + ' rows'), [await bar(page, 'allDispatchedTableBody'), picked, delivered]);
       await scrollEnd(page, sleep, 'allDispatchedTableBody');
       check('all dispatched: scrolling adds rows', (await rows(page, 'allDispatchedTableBody')) === 240, await rows(page, 'allDispatchedTableBody'));
