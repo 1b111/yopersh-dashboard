@@ -98,4 +98,18 @@
   var database = function () { return db; };
   database.ServerValue = { TIMESTAMP: Date.now(), increment: function (n) { return n; } };
   window.firebase = { apps: [], initializeApp: function () { return {}; }, database: database };
+  // The database's web address (…firebaseio.com/<path>.json[?shallow=true]) is answered from the
+  // same pretend data: the dashboard counts the names of its week, month and year lists there.
+  var realFetch = window.fetch ? window.fetch.bind(window) : null;
+  window.fetch = function (input, init) {
+    var url = String(input && input.url ? input.url : input);
+    var m = /^https:\/\/[a-z0-9-]+\.firebaseio\.com\/(.*?)\.json(\?.*)?$/.exec(url);
+    if (!m) return realFetch ? realFetch(input, init) : Promise.reject(new TypeError('no fetch'));
+    if (window.__STUB_REST_DOWN) return Promise.reject(new TypeError('Failed to fetch'));
+    var v = clone(get(split(decodeURIComponent(m[1]))));
+    if (/[?&]shallow=true/.test(m[2] || '') && v && typeof v === 'object') Object.keys(v).forEach(function (k) { if (v[k] && typeof v[k] === 'object') v[k] = true; });
+    (window.__STUB_REST = window.__STUB_REST || []).push(decodeURIComponent(m[1]) + (m[2] || ''));
+    var text = JSON.stringify(v);
+    return Promise.resolve({ ok: true, status: 200, json: function () { return Promise.resolve(JSON.parse(text)); }, text: function () { return Promise.resolve(text); } });
+  };
 })();

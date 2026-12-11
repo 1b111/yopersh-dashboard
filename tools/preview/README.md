@@ -30,12 +30,27 @@ script of the page.
 |---|---|
 | `journey` | When each step happened and who did it: the date column of each table, package details, both statements, the Excel sheets, SafeBoda packages on the road (33 checks) |
 | `tables` | Long tables: first screenful, more on scroll, row buttons, the store's tick boxes, live updates, SafeBoda rider names, search (27 checks) |
-| `slowyear` | The year's lists arriving late: order of asking, figures, "Loading" (4 checks) |
+| `slowyear` | No week, month or year list is downloaded when the page opens; year figures counted from names; a year table says "Loading" until its list arrives (4 checks) |
 | `perf` | Times opening each year table with a made-up year of 47,000 records |
 | `columns` | Cells under their headings after opening, searching and a live update |
 | `open`, `kenya`, `golive`, `shop`, `readonly`, `offline` | Settings → SafeBoda delivery, with a pretend server |
 | `real` | The SafeBoda section against the real server (status only, nothing saved) |
 | `realmonth` | This month's real records through the tables; prints counts only |
+
+## Old page against new page (download)
+
+```
+git show <commit>:work/index.html > <some folder>\\index.html
+node compare_light.js <that folder> ..\\..\\work [number of packages]
+```
+
+Runs the two pages through the same day's work on the same made-up database
+(`stub_metered.js`: listeners stay live, `off()` works, name filters filter,
+names requests to the database's web address are answered, and every byte the
+real server would send is counted). It compares the figures, every table, the
+answers of Complete / Return / Complete from store / Delete, the database
+afterwards and the writes made, and prints the download of each step for both
+pages. `OLD_CACHE=<file>` keeps the old page's run for the day.
 
 ## How it works
 

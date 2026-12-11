@@ -143,28 +143,27 @@ module.exports = {
     },
   },
 
-  // The year arrives late: what the page shows meanwhile, and the order of asking.
+  // The week, month and year lists are not downloaded when the page opens: their figures are
+  // counted from names. A year table says it is loading until its list has arrived.
   slowyear: {
     variant: { big: BIG, slowYear: 6000, cachedStats: { 'delivered-year': 2222, 'in-store-year': 3333, 'picked-up-year': 1111, 'dispatched-year': 1999, 'all-dispatched-year': 3333, 'delivered-today': 7 } },
     steps: async ({ page, shot, sleep }) => {
       await sleep(2500);
       const order = await page.evaluate(() => (window.__STUB_LISTENERS || []).map((l) => l.path));
-      const yearIdx = order.map((p, i) => (/annual|yearly/.test(p) ? i : -1)).filter((i) => i > -1);
-      // the lists the first screen needs: today, this week, this month, and what is in store / in dispatch
-      const smallMax = order.map((p, i) => (/\/(daily|weekly|monthly)\//.test(p) || /^Shoppers\/(packages|dispatch)$/.test(p) ? i : -1)).reduce((a, b) => Math.max(a, b), -1);
-      check('the year lists are asked for after everything else', yearIdx.length === 4 && Math.min(...yearIdx) > smallMax, { order });
-      const early = await page.evaluate(() => ['delivered-year', 'in-store-year', 'delivered-today'].map((i) => document.getElementById(i).textContent).join('/'));
-      const todayDelivered = await count(page, 'delivered', 'today');
-      check('until the year arrives its figures stay as last seen (today is already fresh)', early === '2222/3333/' + todayDelivered && todayDelivered > 0, [early, todayDelivered]);
+      check('no week, month or year list is downloaded when the page opens', order.length > 0 && !order.some((p) => /annual|yearly|weekly|monthly/.test(p)), { order });
+      const want = await page.evaluate(() => { const S = window.__STUB_DATA.Shoppers, y = String(new Date().getFullYear()); const n = (o) => Object.values(o || {}).filter((v) => v && v.packageId && v.customerName !== undefined).length; return n(S.deliveries.annual[y]) + '/' + n(S.packages.yearly[y]); });
+      const names = await page.evaluate(() => (window.__STUB_REST || []).filter((u) => /shallow=true/.test(u)).length);
+      const early = await page.evaluate(() => ['delivered-year', 'in-store-year'].map((i) => document.getElementById(i).textContent).join('/'));
+      check('the year figures are there at once, counted from names (not the ones last seen)', early === want && names >= 12, [early, want, names]);
       await page.evaluate(() => showPackagesInModal('delivered', 'year'));
       await sleep(300);
       const loading = await page.evaluate(() => ({ msg: document.getElementById('tableLoading').textContent, shown: getComputedStyle(document.getElementById('tableLoading')).display, rows: document.getElementById('packageTableBody').rows.length }));
-      check('a year table opened early says it is loading', loading.rows === 0 && /Loading this year/.test(loading.msg) && loading.shown !== 'none', loading);
+      check('a year table says it is loading until its list arrives', loading.rows === 0 && /Loading this year/.test(loading.msg) && loading.shown !== 'none', loading);
       await shot('loading');
       await sleep(6500);
       const late = await page.evaluate(() => ({ counts: ['delivered-year', 'in-store-year'].map((i) => document.getElementById(i).textContent).join('/'), rows: document.getElementById('packageTableBody').rows.length, loading: getComputedStyle(document.getElementById('tableLoading')).display, cache: JSON.parse(localStorage.getItem('yps_stats_cache'))['delivered-year'] }));
-      const yDelivered = await count(page, 'delivered', 'year'), yStore = await count(page, 'in_store', 'year');
-      check('when the year arrives the figures and the open table fill in', late.counts === yDelivered + '/' + yStore && yDelivered > 1000 && late.rows === 120 && late.loading === 'none' && late.cache === yDelivered, [late, yDelivered, yStore]);
+      const yDelivered = await count(page, 'delivered', 'year');
+      check('when the list arrives the table fills in and the figures stay right', late.counts === want && yDelivered > 1000 && late.rows === 120 && late.loading === 'none' && late.cache === yDelivered, [late, yDelivered, want]);
     },
   },
 };

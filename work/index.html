@@ -4405,32 +4405,177 @@ window.imgShipmentWeek=null; // module-level so printRiderReport can always acce
 let _pkgAttachedQueries=[];   // live query objects, kept so we can .off() them on rollover
 let _pkgListenersToday=null;  // the df.today the current listeners were attached for
 const _pkgPending=new Set();  // 'category|period' lists whose first answer has not arrived yet
-let _startYearBuckets=null;   // attaches the year's listeners now (they are otherwise attached last)
+
+// LIGHT READING (December 2026)
+// What Google charges for is what is downloaded from the database. Three rules keep it small:
+//  1. The front page downloads the lists of this week, this month and this year only when
+//     their table is opened. Until then their figures are counted from the names alone
+//     (?shallow=true: a few KB, not the records) and moved along by today's live list.
+//     A list nobody has looked at for ten minutes is let go again.
+//  2. A whole week, month or year list read by a window (analytics, statements, rankings,
+//     All Dispatched…) stays in memory for ten minutes after its last use, so the reads
+//     that follow are instant; then it is let go.
+//  3. Finding one package in the dated lists asks for the names of the dates, then for
+//     that one package under each date, instead of downloading every record of every date.
+const DB_URL=firebaseConfig.databaseURL.replace(/\/+$/,'');
+async function shallowKeys(path){   // the names directly under a path, without what they hold
+    const r=await fetch(DB_URL+'/'+path.split('/').filter(Boolean).map(encodeURIComponent).join('/')+'.json?shallow=true',{cache:'no-store'});
+    if(!r.ok)throw new Error('names of '+path+': HTTP '+r.status);
+    const v=await r.json();
+    return v&&typeof v==='object'?Object.keys(v):[];
+}
+function fbKeyOrder(a,b){   // the order in which the database itself lists names
+    const int=k=>/^(0|-?[1-9]\d*)$/.test(k)&&Number(k)>=-2147483648&&Number(k)<=2147483647;
+    const ai=int(a),bi=int(b);
+    if(ai&&bi)return Number(a)-Number(b);
+    if(ai!==bi)return ai?-1:1;
+    return a<b?-1:a>b?1:0;
+}
+// Every copy of one package under a dated list (…/daily, …/weekly, …/monthly, …/annual),
+// in the database's order: [{date, path, data}]. If the names cannot be had, the list is
+// read whole, as it always was.
+async function datedCopies(listPath,packageId){
+    if(!packageId||/[.#$\[\]\/]/.test(String(packageId)))return [];
+    let dates;
+    try{dates=(await shallowKeys(listPath)).sort(fbKeyOrder);}
+    catch(e){
+        const snap=await database.ref(listPath).once('value');const all=[];
+        if(snap.exists())snap.forEach(d=>{const v=d.val();if(v&&v[packageId])all.push({date:d.key,path:`${listPath}/${d.key}/${packageId}`,data:v[packageId]});});
+        return all;
+    }
+    const out=[];
+    for(let i=0;i<dates.length;i+=60){
+        const part=await Promise.all(dates.slice(i,i+60).map(async d=>{
+            const one=await database.ref(`${listPath}/${d}/${packageId}`).once('value');
+            return one.exists()&&one.val()?{date:d,path:`${listPath}/${d}/${packageId}`,data:one.val()}:null;
+        }));
+        part.forEach(x=>{if(x)out.push(x);});
+    }
+    return out;
+}
+// Rule 2. database.ref() is wrapped once: a once() on a whole week, month or year list
+// also keeps that list in memory for ten minutes.
+const _warm={};
+const _dbRef=database.ref.bind(database);
+const _HISTORY_LIST=/^Shoppers\/(\d+\/)?(packages\/(weekly|monthly|yearly)|(dispatch_events|pickups|deliveries)\/(weekly|monthly|annual))\/[^\/]+$/;
+function keepWarm(path){
+    let w=_warm[path];
+    if(!w){const ref=_dbRef(path),cb=()=>{};w=_warm[path]={ref,cb};ref.on('value',cb,()=>{});}
+    w.t=Date.now();
+}
+function _warmLetGo(){Object.keys(_warm).forEach(p=>{const w=_warm[p];if(Date.now()-w.t<600000)return;try{w.ref.off('value',w.cb);}catch(e){}delete _warm[p];});}
+database.ref=function(p){
+    const r=_dbRef.apply(null,arguments);
+    if(typeof p==='string'){
+        const path=p.replace(/^\/+|\/+$/g,'');
+        if(_HISTORY_LIST.test(path)){const once=r.once;r.once=function(){keepWarm(path);return once.apply(r,arguments);};}
+    }
+    return r;
+};
+// Rule 1.
+let _pkgLazy={};              // 'category|period' -> the week, month and year lists, downloaded only when wanted
+const _pkgKeys={};            // 'category|period' -> {n,d,t}: names in the list, today's figure at that moment, when
+let _pkgExtra={};             // list path -> names in it that are not package records (seen when the list was last here)
+try{_pkgExtra=JSON.parse(localStorage.getItem('yps_keyextra')||'{}')||{};}catch(e){}
+const _PKG_COUNT_AGE={week:15*60000,month:15*60000,year:120*60000};
+let _pkgCounting=false,_pkgCountQueued=null,_pkgCountTimer=null,_pkgYearOwed=false;
+function _pkgTodayFigure(category){let n=0;allPackages.forEach(p=>{if(p.category===category&&p.period==='today')n++;});return n;}
+function _pkgEstimate(category,period){   // the figure of a list that is not downloaded
+    const key=category+'|'+period,k=_pkgKeys[key],l=_pkgLazy[key];
+    if(!k||!l)return null;
+    let n=k.n-(_pkgExtra[l.full]||0);
+    if(!_pkgPending.has(category+'|today'))n+=_pkgTodayFigure(category)-k.d;
+    return n<0?0:n;
+}
+function _pkgSaveCounts(){try{const m={day:_pkgListenersToday,lists:{}};Object.keys(_pkgKeys).forEach(k=>{const l=_pkgLazy[k];if(l)m.lists[l.full]=_pkgKeys[k];});localStorage.setItem('yps_keys',JSON.stringify(m));}catch(e){}}
+function _pkgRestoreCounts(day){   // counted a moment ago by this browser (a reload): still good
+    try{
+        const m=JSON.parse(localStorage.getItem('yps_keys')||'null');if(!m||m.day!==day||!m.lists)return;
+        Object.keys(_pkgLazy).forEach(k=>{const v=m.lists[_pkgLazy[k].full];if(v&&typeof v.n==='number'&&typeof v.d==='number'&&Date.now()-v.t<_PKG_COUNT_AGE[_pkgLazy[k].period])_pkgKeys[k]=v;});
+    }catch(e){}
+}
+// Counts the names of the lists that are not downloaded. own: this dashboard has just
+// written something, so the week and the month are counted now, whatever their age, and
+// the year too unless it was counted in the last three minutes (then it is owed, and
+// counted by the minute's tick once the three minutes are over).
+async function _pkgCount(own){
+    if(!_pkgListenersToday)return;   // nobody is signed in yet: nothing to count, and the figures are not touched
+    if(_pkgCounting){_pkgCountQueued=own?'own':(_pkgCountQueued||'due');return;}
+    _pkgCounting=true;
+    const day=_pkgListenersToday,now=Date.now();
+    let owed=false;
+    try{
+        await Promise.all(Object.keys(_pkgLazy).map(async key=>{
+            const l=_pkgLazy[key];
+            if(!_pkgPending.has(key))return;                  // the list itself is here: counted exactly
+            if(_pkgPending.has(l.category+'|today'))return;   // today's list first: it moves the figure along
+            const have=_pkgKeys[key];
+            const maxAge=own?(l.period==='year'?180000:0):_PKG_COUNT_AGE[l.period];
+            if(have&&now-have.t<maxAge){if(own&&l.period==='year')owed=true;return;}
+            try{
+                const n=(await shallowKeys(l.full)).length;
+                if(_pkgListenersToday!==day||_pkgLazy[key]!==l)return;   // the date rolled over meanwhile
+                _pkgKeys[key]={n,d:_pkgTodayFigure(l.category),t:Date.now()};
+            }catch(e){/* no count this time: the figure stays as it was */}
+        }));
+        if(_pkgListenersToday===day)_pkgSaveCounts();
+        if(own)_pkgYearOwed=owed;
+    }finally{_pkgCounting=false;}
+    updateUI();
+    if(_pkgCountQueued){const q=_pkgCountQueued;_pkgCountQueued=null;_pkgCount(q==='own');}
+}
+function _pkgCountSoon(){clearTimeout(_pkgCountTimer);_pkgCountTimer=setTimeout(()=>_pkgCount(true),4000);}
+function _pkgWant(category,period){   // a table of the week, the month or the year is opened: now its list is downloaded
+    const l=_pkgLazy[category+'|'+period];if(!l)return;
+    l.wanted=Date.now();
+    if(!l.on)l.start();
+}
+function _pkgShown(l){const m=document.getElementById('packageModal');return !!m&&m.style.display==='block'&&currentCategory===l.category&&currentPeriod===l.period;}
+function _pkgLetGo(){
+    let changed=false;
+    Object.keys(_pkgLazy).forEach(key=>{
+        const l=_pkgLazy[key];
+        if(!l.on)return;
+        if(_pkgShown(l)){l.wanted=Date.now();return;}
+        if(Date.now()-l.wanted<600000)return;
+        try{l.q.off('value',l.cb);}catch(e){}
+        _pkgAttachedQueries=_pkgAttachedQueries.filter(q=>q!==l.q);
+        l.on=false;l.cb=null;
+        allPackages=allPackages.filter(p=>!(p.category===l.category&&p.period===l.period));
+        _pkgPending.add(key);
+        delete _pkgKeys[key];
+        changed=true;
+    });
+    if(changed){_pkgCount(false);updateUI();}
+}
+function _pkgTick(){_pkgLetGo();_warmLetGo();if(_pkgYearOwed)_pkgCount(true);else if(document.visibilityState!=='hidden')_pkgCount(false);}
+setInterval(_pkgTick,60000);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')_pkgCount(false);});
 function fetchPackages(){
     const df=getCurrentDateFormats();
-    if(_pkgListenersToday===df.today)return; // already live — nothing to do
+    if(_pkgListenersToday===df.today){_pkgCountSoon();return;} // already live; this is called after a write, so the counted figures are counted again shortly
     _pkgAttachedQueries.forEach(q=>{try{q.off('value');}catch(e){}});
     _pkgAttachedQueries=[];
+    // off('value') above also ends a list kept in memory on the same path: forget those, they are kept again at their next use.
+    Object.keys(_warm).forEach(p=>{try{_warm[p].ref.off('value',_warm[p].cb);}catch(e){}delete _warm[p];});
     _pkgListenersToday=df.today;
     allPackages=[];
     _pkgPending.clear();
+    _pkgLazy={};
+    Object.keys(_pkgKeys).forEach(k=>delete _pkgKeys[k]);
     const forDay=df.today;
-    let yearStarted=false;
-    const year=[];
-    const startYear=()=>{
-        if(yearStarted||_pkgListenersToday!==forDay)return; // done, or the date rolled over and a newer call took over
-        yearStarted=true;
-        year.forEach(a=>a());
-    };
+    let firstCount=false;
     const attach=(q,path,category,period)=>{
         const key=category+'|'+period;
         const arrived=()=>{
             _pkgPending.delete(key);
-            // Everything except the year has answered: now ask for the year.
-            if(![..._pkgPending].some(k=>!k.endsWith('|year')))startYear();
+            // What is in store, what is at dispatch and today's lists have answered: now count the rest.
+            if(!firstCount&&_pkgListenersToday===forDay&&![..._pkgPending].some(k=>!_pkgLazy[k])){firstCount=true;_pkgCount(false);}
         };
-        q.on('value',snap=>{arrived();updatePackages(snap,path,category,period);},()=>{arrived();updateUI();});
+        const cb=snap=>{arrived();updatePackages(snap,path,category,period);};
+        q.on('value',cb,()=>{arrived();updateUI();});
         _pkgAttachedQueries.push(q);
+        return cb;
     };
     // bp('packages') also holds the FULL daily/weekly/monthly/yearly history subtrees.
     // orderByKey().endAt('`') filters SERVER-SIDE to real package IDs (keys starting with
@@ -4438,30 +4583,41 @@ function fetchPackages(){
     // lowercase history subtrees are never downloaded. This cuts the initial download from
     // the entire history to just the currently-available packages.
     const lists=[[database.ref(bp('packages')).orderByKey().endAt('`'),bp('packages'),'in_store','available'],
-                 [database.ref(bp('dispatch')),bp('dispatch'),'dispatched','available']];
+                 // dispatch holds the collection codes and groups beside the packages (codes, codeIndex,
+                 // groups: lowercase too), so the same filter leaves them on the server.
+                 [database.ref(bp('dispatch')).orderByKey().endAt('`'),bp('dispatch'),'dispatched','available']];
     [[bp('packages/daily'),df.today,'today','in_store'],[bp('packages/weekly'),df.week,'week','in_store'],[bp('packages/monthly'),df.month,'month','in_store'],[bp('packages/yearly'),df.year,'year','in_store'],
      [bp('dispatch_events/daily'),df.today,'today','dispatched'],[bp('dispatch_events/weekly'),df.week,'week','dispatched'],[bp('dispatch_events/monthly'),df.month,'month','dispatched'],[bp('dispatch_events/annual'),df.year,'year','dispatched'],
      [bp('pickups/daily'),df.today,'today','picked_up'],[bp('pickups/weekly'),df.week,'week','picked_up'],[bp('pickups/monthly'),df.month,'month','picked_up'],[bp('pickups/annual'),df.year,'year','picked_up'],
      [bp('deliveries/daily'),df.today,'today','delivered'],[bp('deliveries/weekly'),df.week,'week','delivered'],[bp('deliveries/monthly'),df.month,'month','delivered'],[bp('deliveries/annual'),df.year,'year','delivered']
-    ].forEach(([path,dateKey,period,category])=>lists.push([database.ref(`${path}/${dateKey}`),path,category,period]));
+    ].forEach(([path,dateKey,period,category])=>lists.push([database.ref(`${path}/${dateKey}`),path,category,period,`${path}/${dateKey}`]));
     lists.forEach(l=>_pkgPending.add(l[2]+'|'+l[3]));
-    // The four year lists are about 29 MB between them; everything else together is
-    // under 1 MB, and the server answers in the order it was asked. Asked for alongside
-    // the rest, today's figures waited behind the whole year. The year is now asked for
-    // last: once today, this week and this month have arrived, after a few seconds on a
-    // slow line, or at once when somebody opens a year table.
-    lists.forEach(([q,path,category,period])=>{
-        if(period==='year')year.push(()=>attach(q,path,category,period));
+    // The four year lists are about 41 MB between them, the month's and the week's up to
+    // 11 MB more, and every page load downloaded all of it. They are now downloaded only
+    // when their table is opened (_pkgWant); their figures are counted from the names.
+    lists.forEach(([q,path,category,period,full])=>{
+        if(period==='week'||period==='month'||period==='year'){
+            const l={q,path,category,period,full,on:false,cb:null,wanted:0};
+            l.start=()=>{l.on=true;l.cb=attach(q,path,category,period);};
+            _pkgLazy[category+'|'+period]=l;
+        }
         else attach(q,path,category,period);
     });
-    _startYearBuckets=startYear;
-    setTimeout(startYear,4000);
+    _pkgRestoreCounts(df.today);
     loadTransitPackages();
 }
 
 function updatePackages(snapshot,sourcePath,category,period){
     allPackages=allPackages.filter(p=>!(p.sourcePath===sourcePath&&p.period===period&&p.category===category));
-    if(snapshot.exists())getActualPackages(snapshot,sourcePath).forEach(pkg=>{pkg.category=category;pkg.period=period;allPackages.push(pkg);});
+    let records=0;
+    if(snapshot.exists())getActualPackages(snapshot,sourcePath).forEach(pkg=>{pkg.category=category;pkg.period=period;allPackages.push(pkg);records++;});
+    // Names in a week, month or year list that are not package records (a handful, from old
+    // mistakes): remembered, so that the figure counted from names agrees with the table.
+    const lazy=_pkgLazy[category+'|'+period];
+    if(lazy){
+        const extra=snapshot.numChildren()-records;
+        if((_pkgExtra[lazy.full]||0)!==extra){if(extra>0)_pkgExtra[lazy.full]=extra;else delete _pkgExtra[lazy.full];try{localStorage.setItem('yps_keyextra',JSON.stringify(_pkgExtra));}catch(e){}}
+    }
     updateUI();
 }
 let _uiDebounce=null;
@@ -4504,13 +4660,24 @@ function calculateStats(){
             if(per==='year'){c['delivered-year']++;c['all-dispatched-year']++;}
         }
     });
-    // A list that has not answered yet counts as 0 here. Its figure is left as it was
-    // (the last one seen, from the cache) instead of flashing to 0 until it arrives.
+    // A week, month or year list that is not downloaded: its figure is the one counted from names.
+    const counted={};
+    Object.keys(_pkgLazy).forEach(key=>{
+        if(!_pkgPending.has(key))return;
+        const l=_pkgLazy[key],e=_pkgEstimate(l.category,l.period);
+        if(e===null)return;
+        counted[key]=true;
+        c[l.category.replace(/_/g,'-')+'-'+l.period]=e;
+        if(l.category==='picked_up'||l.category==='delivered')c['all-dispatched-'+l.period]+=e;
+    });
+    // A list that has not answered yet (and is not counted) counts as 0 here. Its figure is left
+    // as it was (the last one seen, from the cache) instead of flashing to 0 until it arrives.
+    const pend=key=>_pkgPending.has(key)&&!counted[key];
     const waiting=k=>{
         const m=/^(in-store|dispatched|picked-up|delivered|all-dispatched)-(today|week|month|year|available)$/.exec(k);
         if(!m)return false;
-        if(m[1]==='all-dispatched')return _pkgPending.has('picked_up|'+m[2])||_pkgPending.has('delivered|'+m[2]);
-        return _pkgPending.has(m[1].replace(/-/g,'_')+'|'+m[2]);
+        if(m[1]==='all-dispatched')return pend('picked_up|'+m[2])||pend('delivered|'+m[2]);
+        return pend(m[1].replace(/-/g,'_')+'|'+m[2]);
     };
     let last={};
     try{last=JSON.parse(localStorage.getItem('yps_stats_cache')||'null')||{};}catch(e){}
@@ -4836,7 +5003,7 @@ async function showPackagesInModal(category, period){
     const pt = {available:'Available',today:'Today',week:'This Week',month:'This Month',year:'This Year'}[period]||period;
     const catLabel = category.replace(/_/g,' ').replace(/\w/g,c=>c.toUpperCase());
     document.getElementById('modalTitle').textContent = catLabel+' — '+pt;
-    if(period==='year'&&_startYearBuckets)_startYearBuckets(); // asked for now: do not wait for the rest
+    _pkgWant(category,period); // a week, month or year list is downloaded now, when its table is asked for
     currentFilteredPackages = allPackages.filter(p=>p.category===category&&p.period===period);
 
     const hasHandler = (category==='delivered'||category==='picked_up'||category==='dispatched');
@@ -5699,10 +5866,8 @@ window.completePackageById=async function(packageId,completionType,msgEl){
         if(direct.exists()&&direct.val()&&direct.val().packageId===packageId)foundPackage=direct.val();
         if(!foundPackage){
             for(const period of ['daily','weekly','monthly','annual']){
-                const snap=await database.ref(bp(`dispatch_events/${period}`)).once('value');
-                if(!snap.exists())continue;
-                snap.forEach(dateSnap=>{if(!foundPackage&&dateSnap.val()&&dateSnap.val()[packageId])foundPackage=dateSnap.val()[packageId];});
-                if(foundPackage)break;
+                const copies=await datedCopies(bp(`dispatch_events/${period}`),packageId);
+                if(copies.length){foundPackage=copies[0].data;break;}
             }
         }
         if(!foundPackage){say('<span style="color:red">Package not found in dispatch.</span>','error');return false;}
@@ -5711,9 +5876,7 @@ window.completePackageById=async function(packageId,completionType,msgEl){
         const df=getCurrentDateFormats();
         await database.ref(bp(`dispatch/${packageId}`)).remove().catch(()=>{});
         for(const period of ['daily','weekly','monthly','annual']){
-            const snap=await database.ref(bp(`dispatch_events/${period}`)).once('value');
-            if(!snap.exists())continue;
-            snap.forEach(dateSnap=>{if(dateSnap.val()&&dateSnap.val()[packageId])database.ref(bp(`dispatch_events/${period}/${dateSnap.key}/${packageId}`)).remove().catch(()=>{});});
+            (await datedCopies(bp(`dispatch_events/${period}`),packageId)).forEach(copy=>{database.ref(copy.path).remove().catch(()=>{});});
         }
         const completionData={...foundPackage,date:df.today,timestamp:new Date().toISOString(),completedAt:new Date().toISOString(),completedBy:currentUserName,completedByRole:currentUserRole,status:completionType,handlerName:currentUserName,handlerRole:currentUserRole};
         const destBase=completionType==='delivery'?bp('deliveries'):bp('pickups');
@@ -5728,7 +5891,7 @@ window.completePackageById=async function(packageId,completionType,msgEl){
     }catch(err){say(`<span style="color:red">Error: ${err.message}</span>`,'error');return false;}
 };
 
-async function scanPeriods(baseRef,packageId){const snap=await database.ref(baseRef).once('value');if(!snap.exists())return null;let res=null;snap.forEach(dateSnap=>{if(!res&&dateSnap.val()&&dateSnap.val()[packageId])res={data:dateSnap.val()[packageId],ref:`${baseRef}/${dateSnap.key}/${packageId}`};});return res;}
+async function scanPeriods(baseRef,packageId){const copies=await datedCopies(baseRef,packageId);return copies.length?{data:copies[0].data,ref:copies[0].path}:null;}
 
 window.returnPackageToStore=async function(){
     if(currentUserRole==='sorters'){toast('Sorters have read-only access','warning');return;}
@@ -7195,7 +7358,7 @@ function exportPackageStatement(){
 
 // SHIPMENTS
 const MONTHS=['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
-async function generateNextShipmentId(){const prefix='SHP'+MONTHS[new Date().getMonth()];let max=0;const count=async(path)=>{const snap=await database.ref(path).once('value');if(!snap.exists())return;snap.forEach(child=>{const k=child.key;if(k.startsWith(prefix)){const n=parseInt(k.slice(prefix.length),10);if(!isNaN(n)&&n>max)max=n;}});};await Promise.all([count(bp('Shipments/Open')),count(bp('Shipments/AllShipments'))]);return prefix+String(max+1).padStart(2,'0');}
+async function generateNextShipmentId(){const prefix='SHP'+MONTHS[new Date().getMonth()];let max=0;const count=async(path)=>{let keys;try{keys=await shallowKeys(path);}catch(e){const snap=await database.ref(path).once('value');keys=[];if(snap.exists())snap.forEach(child=>{keys.push(child.key);});}keys.forEach(k=>{if(k.startsWith(prefix)){const n=parseInt(k.slice(prefix.length),10);if(!isNaN(n)&&n>max)max=n;}});};await Promise.all([count(bp('Shipments/Open')),count(bp('Shipments/AllShipments'))]);return prefix+String(max+1).padStart(2,'0');}
 
 let _shipmentsAttached=false;
 function loadShipments(){
@@ -7327,7 +7490,8 @@ async function closeShipment(shipmentId){
         await database.ref().update(updates);
         log('Shipment archived.');
 
-        const pkgSnap=await database.ref(bp('packages')).once('value');
+        // Only the packages in store (names up to '`'), not the four history lists beside them (52 MB).
+        const pkgSnap=await database.ref(bp('packages')).orderByKey().endAt('`').once('value');
         if(!pkgSnap.exists()){log('No packages — no SMS sent.');await refreshClosedShipments();return;}
 
         const skip=['daily','monthly','yearly','weekly'];
@@ -7692,7 +7856,7 @@ async function openShipmentDetail(shipmentId, status){
         // Method 2: scan Shoppers/packages for shipmentNumber match (in parallel with consignments)
         const [storeSnap, consignSnap] = await Promise.all([
             currentShipmentPackages.length === 0
-                ? database.ref(bp('packages')).once('value')
+                ? database.ref(bp('packages')).orderByKey().endAt('`').once('value')
                 : Promise.resolve(null),
             Promise.resolve(null)
         ]);
@@ -8290,6 +8454,9 @@ async function loadCustomers(){
             return;
         }
 
+        // The reads below ask for two fields of every package of the year. They come from
+        // memory once the year list is here, so it is brought in first (and kept ten minutes).
+        await database.ref(bp(`packages/yearly/${year}`)).once('value');
         // Fetch packages in batches of 50 to avoid overload
         const BATCH = 50;
         const phoneMap = {};
@@ -12271,12 +12438,8 @@ if(document.readyState !== 'loading') mount();
         if(!found){
             var buckets = ['daily','weekly','monthly','yearly'];
             for(var i=0;i<buckets.length;i++){
-                var snap = await database.ref(bp('packages/' + buckets[i])).once('value');
-                if(!snap.exists()) continue;
-                snap.forEach(function(dateSnap){
-                    if(!found && dateSnap.val() && dateSnap.val()[packageId]) found = dateSnap.val()[packageId];
-                });
-                if(found) break;
+                var copies = await datedCopies(bp('packages/' + buckets[i]), packageId);
+                if(copies.length){ found = copies[0].data; break; }
             }
         }
         if(!found){
@@ -12288,14 +12451,7 @@ if(document.readyState !== 'loading') mount();
         var periods = ['daily','weekly','monthly','yearly'];
         for(var j=0;j<periods.length;j++){
             var bucket = periods[j];
-            var s = await database.ref(bp('packages/' + bucket)).once('value');
-            if(!s.exists()) continue;
-            var kills = [];
-            s.forEach(function(dateSnap){
-                if(dateSnap.val() && dateSnap.val()[packageId]){
-                    kills.push(bp('packages/' + bucket + '/' + dateSnap.key + '/' + packageId));
-                }
-            });
+            var kills = (await datedCopies(bp('packages/' + bucket), packageId)).map(function(copy){ return copy.path; });
             for(var k=0;k<kills.length;k++){
                 await database.ref(kills[k]).remove().catch(function(){});
             }
