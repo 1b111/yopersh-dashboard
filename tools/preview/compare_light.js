@@ -102,7 +102,7 @@ async function run(dir, label, now, browser, signedOut) {
   page.on('request', (req) => { const u = req.url();
     if (u.includes('gstatic.com/firebasejs') && u.endsWith('firebase-app.js')) return req.respond({ status: 200, contentType: 'application/javascript', body: stub });
     if (u.includes('gstatic.com/firebasejs')) return req.respond({ status: 200, contentType: 'application/javascript', body: '' });
-    if (u.endsWith('/sw.js') || u.includes('firebaseio.com') || u.includes('cloudfunctions.net')) return req.abort();
+    if (u.endsWith('/sw.js') || u.includes('firebaseio.com') || u.includes('cloudfunctions.net') || u.includes('yopersh-api.icep.ug')) return req.abort();
     return req.continue(); });
   await page.evaluateOnNewDocument(installSeed, { now, n: N, signedOut: !!signedOut });
   await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'networkidle2', timeout: 120000 });

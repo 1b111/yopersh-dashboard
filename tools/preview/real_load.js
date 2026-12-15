@@ -22,7 +22,7 @@ window.__NO_WRITES=true;}catch(e){window.__NO_WRITES_ERROR=String(e);}})();`;
     if (u.includes('gstatic.com/firebasejs') && u.endsWith('firebase-database.js')) {
       try { const r = await fetch(u); return req.respond({ status: 200, contentType: 'application/javascript', body: (await r.text()) + NO_WRITES }); } catch (e) { return req.abort(); }
     }
-    if (u.endsWith('/sw.js') || u.includes('cloudfunctions.net')) return req.abort();
+    if (u.endsWith('/sw.js') || u.includes('cloudfunctions.net') || u.includes('yopersh-api.icep.ug')) return req.abort();
     if (req.method() !== 'GET' && !u.startsWith(URL_)) return req.abort();   // no POST/PUT to anywhere outside
     return req.continue();
   });

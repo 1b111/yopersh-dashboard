@@ -186,7 +186,7 @@ function installMocks(seed, variant) {
   if (variant.real) return;
   const realFetch = window.fetch.bind(window);
   window.fetch = async (url, opts) => {
-    if (String(url).indexOf('cloudfunctions.net/safeboda') === -1) return realFetch(url, opts);
+    if (!/(cloudfunctions\.net|yopersh-api\.icep\.ug)\/safeboda/.test(String(url))) return realFetch(url, opts);
     const body = JSON.parse((opts && opts.body) || '{}');
     state.calls.push(JSON.parse(JSON.stringify(body, (k, v) => (k === 'password' || k === 'secret' ? '(hidden)' : v))));
     await new Promise((r) => setTimeout(r, variant.slow ? 2500 : 350));
@@ -249,7 +249,7 @@ function installMocks(seed, variant) {
     if (u.includes('gstatic.com/firebasejs')) return req.respond({ status: 200, contentType: 'application/javascript', body: '' });
     if (u.endsWith('/sw.js')) return req.abort();
     if (u.includes('firebaseio.com')) return req.abort();
-    if (u.includes('cloudfunctions.net')) return REAL ? req.continue() : req.abort();
+    if (u.includes('cloudfunctions.net') || u.includes('yopersh-api.icep.ug')) return REAL ? req.continue() : req.abort();
     return req.continue();
   });
   const variant = run.variant || {};
