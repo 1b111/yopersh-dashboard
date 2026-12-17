@@ -2856,6 +2856,10 @@ input[type="checkbox"], input[type="radio"] {
             .sticker-design-card .sdc-name{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:13.5px;font-weight:700;color:var(--text);}
             .sticker-design-card .sdc-hint{font-size:11.5px;color:var(--text-3);margin-top:2px;max-width:236px;line-height:1.4;}
             .sticker-design-card .sdc-inuse{font-size:9.5px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:#0e7490;border:1px solid #0e7490;border-radius:20px;padding:1px 7px;}
+            .sticker-shift{margin-top:24px;padding-top:20px;border-top:1px solid var(--border);max-width:780px;}
+            .sticker-shift-btn{font:inherit;font-size:13px;font-weight:600;color:var(--text);background:var(--surface);border:1px solid var(--border-2);border-radius:var(--radius-sm);padding:8px 14px;cursor:pointer;}
+            .sticker-shift-btn:hover:not(:disabled){border-color:var(--navy-600);}
+            .sticker-shift-btn:disabled{opacity:.45;cursor:default;}
         </style>
         <div class="section">
             <div class="section-header sh-management">
@@ -2876,6 +2880,18 @@ input[type="checkbox"], input[type="radio"] {
                         Use this design
                     </button>
                     <span id="stickerDesignStatus" style="font-size:13px;font-weight:600;"></span>
+                </div>
+                <div class="sticker-shift">
+                    <div style="font-size:13.5px;font-weight:700;color:var(--text);margin-bottom:4px;">Position on the label</div>
+                    <div style="font-size:13px;color:var(--text-2);margin-bottom:14px;line-height:1.6;">
+                        A seasonal sticker printed from this dashboard is made for the 4 &times; 6 inch label, with its border at the same distance from both sides. If this branch's printer puts it nearer one side, move it across here, one millimetre at a time; the next sticker follows. The standard sticker is not moved.
+                    </div>
+                    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+                        <button type="button" onclick="saveStickerShift(-1)" id="stickerShiftLeftBtn" class="sticker-shift-btn">&larr; Move left</button>
+                        <span id="stickerShiftValue" style="min-width:128px;text-align:center;font-size:13px;font-weight:700;color:var(--text);">In the middle</span>
+                        <button type="button" onclick="saveStickerShift(1)" id="stickerShiftRightBtn" class="sticker-shift-btn">Move right &rarr;</button>
+                        <span id="stickerShiftStatus" style="font-size:13px;font-weight:600;"></span>
+                    </div>
                 </div>
             </div>
         </div>
@@ -5371,12 +5387,26 @@ const STICKER_DESIGNS={
 // var, not let: these are read by functions that can run before this line.
 var STICKER_DESIGN='standard';          // the branch's saved choice, as last read
 var _stickerDesignBranch=null, _stickerDesignReadAt=0, _stickerDesignPicked=null;
+// How far this branch's seasonal stickers are moved across the label, in mm
+// (minus is to the left). A label printer does not always put the page in
+// the middle of the label (the shop's puts it about 3 mm to the right), and
+// a border shows that at once. Saved beside the design, as labelShift; it
+// belongs to the branch's own printer and is never taken from another
+// branch. The standard sticker is not moved by it.
+var STICKER_SHIFT=0;
+var _stickerDesignOwn=true;             // false while a branch follows the main branch's choice
 
 // What is saved → the name of a design we know. Anything else is standard.
 function stickerDesignOf(value){
     const raw=(value&&typeof value==='object')?value.design:value;
     const id=String(raw==null?'':raw).trim().toLowerCase();
     return Object.prototype.hasOwnProperty.call(STICKER_DESIGNS,id)?id:'standard';
+}
+// What is saved → how far to move across, kept within what the label allows.
+function stickerShiftOf(value){
+    const n=Number(value&&typeof value==='object'?value.labelShift:0);
+    if(!isFinite(n))return 0;
+    return Math.max(-STICKER_LABEL.maxShift,Math.min(STICKER_LABEL.maxShift,Math.round(n*2)/2));
 }
 // The seasonal design of that name, or null for the standard sticker.
 function stickerSeason(designId){
@@ -5394,29 +5424,48 @@ async function loadStickerDesign(force){
         if(!force&&_stickerDesignBranch==bid&&Date.now()-_stickerDesignReadAt<60000)return STICKER_DESIGN;
         const read=(async()=>{
             let snap=await database.ref(bp('settings/stickerDesign')).once('value');
-            if(!snap.exists()&&bid!=1)snap=await database.ref('Shoppers/settings/stickerDesign').once('value');
-            return snap.val();
+            let own=true;
+            if(!snap.exists()&&bid!=1){own=false;snap=await database.ref('Shoppers/settings/stickerDesign').once('value');}
+            return {value:snap.val(),own:own};
         })();
         read.catch(()=>{}); // if it fails after the wait is over, nobody is listening
-        const value=await Promise.race([read,new Promise((_,no)=>setTimeout(()=>no(new Error('no answer in time')),2500))]);
-        STICKER_DESIGN=stickerDesignOf(value);
+        const got=await Promise.race([read,new Promise((_,no)=>setTimeout(()=>no(new Error('no answer in time')),2500))]);
+        STICKER_DESIGN=stickerDesignOf(got.value);
+        // The position is the branch's own printer's: not the main branch's.
+        STICKER_SHIFT=got.own?stickerShiftOf(got.value):0;
+        _stickerDesignOwn=got.own;
     }catch(e){
         // A branch just switched to must not inherit the other one's design.
-        if(_stickerDesignBranch!=bid)STICKER_DESIGN='standard';
+        if(_stickerDesignBranch!=bid){STICKER_DESIGN='standard';STICKER_SHIFT=0;_stickerDesignOwn=true;}
         console.warn('Sticker design not read, printing '+STICKER_DESIGN+':',e);
     }
     _stickerDesignBranch=bid;_stickerDesignReadAt=Date.now();
     return STICKER_DESIGN;
 }
 
-// The border of a seasonal sticker W x H design units (a seasonal sticker is
-// 102.4 wide): a fine line with an ornament at each corner and evenly along
-// every side, a small one between each two. Every ornament clears the line
-// behind it so it prints cleanly. Same drawing as StickerArt.frameSvg in the
-// app. The ornaments reach 8 in from the edge; the band is 9.2.
-// (17 Dec 2026: the bells were 5 and printed too small; the user asked for
-// bigger ones.)
-const STICKER_FRAME={ornament:7.4,small:1.9,pitch:16,inset:0.6,line:0.4};
+// A SEASONAL STICKER IS MADE FOR THE LABEL IT IS PRINTED ON (4 x 6 inches),
+// not for the length of its own text. Its border runs round the label at an
+// even distance from the edges, the same on every sticker, and the inside of
+// the standard sticker, untouched, stands in the middle of it, as large as
+// fits. (17 Dec 2026: the first seasonal stickers were as tall as their
+// text, like the standard one. The printer fits such a page to the label's
+// height, so they came out narrow, and to one side. The user asked twice for
+// the sticker to be balanced.) The standard sticker prints as it always did.
+// In millimetres of the label. side, end: from the label's edge to the
+// border. band: what the ornaments keep clear of the inside. maxShift: how
+// far Settings may move the sticker across (see STICKER_SHIFT).
+const STICKER_LABEL={w:101.6,h:152.4,side:5.3,end:3.2,band:8.8,maxShift:4};
+// One unit of the standard sticker as it prints, in mm (92 units over
+// 100 mm). The inside of a seasonal sticker is laid out at this very size, so
+// its lines break exactly where the standard sticker's do; it is then set
+// smaller as a whole to stand within the border.
+const STICKER_UNIT_MM=100/92;
+// The border, W x H mm: a fine line with an ornament at each corner and
+// evenly along every side, a small one between each two. Every ornament
+// clears the line behind it so it prints cleanly. Same drawing as
+// StickerArt.frameSvg in the app. The bells print 7 mm tall (the first ones
+// printed about 4, and the user asked for bigger).
+const STICKER_FRAME={ornament:7,small:1.8,pitch:15.5,inset:0.5,line:0.38};
 function stickerFrameSvg(designId,W,H){
     const d=stickerSeason(designId);
     if(!d||!(W>0)||!(H>0))return '';
@@ -5438,19 +5487,65 @@ function stickerFrameSvg(designId,W,H){
     }
     return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+f(W)+' '+f(H)+'" preserveAspectRatio="none"><g fill="#000000">'+out+'</g></svg>';
 }
-// Puts the border on every seasonal sticker of a sticker document. Each
-// sticker is W x H design units. The border lies under the sticker's
-// content, so nothing of it can ever cover what is written there.
-function stickerAddFrames(fdoc,designId,W,H){
-    const svg=stickerFrameSvg(designId,W,H);
+// How much air the inside begins with, in screen dots at its full size: the
+// space its first line keeps above its capital letters. The eye takes the
+// letters for the top, not that air, so the inside is put in the middle
+// without it. (Its foot ends on the rating code, with no air below.)
+function stickerTopAir(fdoc,inside){
+    try{
+        const first=[...inside.querySelectorAll('.hdr > div')].find(el=>el.textContent.trim());
+        if(!first)return 0;
+        const cs=fdoc.defaultView.getComputedStyle(first);
+        const size=parseFloat(cs.fontSize)||0,line=parseFloat(cs.lineHeight)||size*1.45;
+        const ctx=fdoc.createElement('canvas').getContext('2d');
+        ctx.font=cs.fontStyle+' '+cs.fontWeight+' '+size+'px '+cs.fontFamily;
+        const m=ctx.measureText('H');
+        if(m.fontBoundingBoxAscent>0&&m.actualBoundingBoxAscent>0){
+            const lead=(line-(m.fontBoundingBoxAscent+m.fontBoundingBoxDescent))/2;
+            return Math.max(0,Math.min(size,lead+m.fontBoundingBoxAscent-m.actualBoundingBoxAscent));
+        }
+        return size*0.4;
+    }catch(e){return 0;}
+}
+// Lays every seasonal sticker of a sticker document out on its label: the
+// label's size, the border round it, and the inside set to fit within it, in
+// the middle. per and unit say how long a millimetre is there: 1 and 'mm'
+// for printing, screen dots and 'px' for the pictures in Settings. shift: mm
+// across the label, minus to the left. The border lies under the inside,
+// and the inside never reaches it.
+function stickerLayOut(fdoc,designId,per,unit,shift){
+    const L=STICKER_LABEL,len=v=>(v*per).toFixed(3)+unit;
+    const move=Math.max(-L.maxShift,Math.min(L.maxShift,Number(shift)||0));
+    const fw=L.w-2*L.side,fh=L.h-2*L.end,iw=fw-2*L.band,ih=fh-2*L.band;
+    const svg=stickerFrameSvg(designId,fw,fh);
     if(!svg)return;
-    fdoc.querySelectorAll('.sticker.season').forEach(el=>{
-        const old=el.querySelector('.frameart');
+    const unitPx=parseFloat(fdoc.defaultView.getComputedStyle(fdoc.documentElement).fontSize)||1;
+    fdoc.querySelectorAll('.sheet').forEach(sheet=>{
+        const inbox=sheet.querySelector('.inbox'),fit=sheet.querySelector('.fit'),inside=sheet.querySelector('.sticker.season');
+        if(!inbox||!fit||!inside)return;
+        // A hair less tall than the label, so that no rounding can ever ask
+        // the printer for a second, empty label.
+        sheet.style.width=len(L.w);sheet.style.height=len(L.h-0.2);
+        const old=sheet.querySelector('.frameart');
         if(old)old.remove();
         const holder=fdoc.createElement('div');
         holder.className='frameart';
+        holder.style.cssText='left:'+len(L.side+move)+';top:'+len(L.end)+';width:'+len(fw)+';height:'+len(fh)+';';
         holder.innerHTML=svg;
-        el.insertBefore(holder,el.firstChild);
+        sheet.insertBefore(holder,sheet.firstChild);
+        inbox.style.cssText='left:'+len(L.side+move+L.band)+';top:'+len(L.end+L.band)+';width:'+len(iw)+';height:'+len(ih)+';';
+        // The inside as it stands: its own width, and as tall as its text,
+        // less the air above its first letters (.fit is what is seen of it).
+        inside.style.transform='none';
+        const box=inside.getBoundingClientRect();
+        const air=stickerTopAir(fdoc,inside)/unitPx*STICKER_UNIT_MM;
+        const w=box.width/unitPx*STICKER_UNIT_MM,h=box.height/unitPx*STICKER_UNIT_MM-air; // mm at full size
+        if(!(w>0)||!(h>0))return;
+        // One scale for width and height alike: nothing inside is reshaped.
+        const k=Math.min(iw/w,ih/h)*0.99;
+        fit.style.cssText='width:'+len(w*k)+';height:'+len(h*k)+';';
+        inside.style.top=len(-air*k);
+        inside.style.transform='scale('+k.toFixed(4)+')';
     });
 }
 // The greeting is set in the company's display face (Fraunces italic). When
@@ -5487,7 +5582,7 @@ function buildStickerHtml(pkg,designId){
     // Header is dynamic — pulled from the branch's company profile
     // (Shoppers/settings/company for branch 1, Shoppers/{bid}/settings/company
     // otherwise) already loaded into COMPANY_* by loadCompanySettings().
-    return '<div class="sticker'+(season?' season':'')+'">'
+    const html='<div class="sticker'+(season?' season':'')+'">'
         +'<div class="hdr">'
         +   '<div class="hname">'+escapeHtml((COMPANY_NAME||'').toUpperCase())+'</div>'
         +   (COMPANY_ADDRESS?'<div>'+escapeHtml(COMPANY_ADDRESS.toUpperCase())+'</div>':'')
@@ -5526,6 +5621,8 @@ function buildStickerHtml(pkg,designId){
         +   '</div>'
         +'</div>'
         +'</div>';
+    // A seasonal sticker stands on its label (stickerLayOut sizes these).
+    return season?'<div class="sheet"><div class="inbox"><div class="fit">'+html+'</div></div></div>':html;
 }
 
 // The sticker's own styles, in design units (rem): the standard sticker.
@@ -5555,15 +5652,20 @@ const STICKER_CSS=
         +'.stars{color:#f2b01e;font-size:4.5rem;letter-spacing:0.9rem;}'
         +'.scan{color:#999;font-size:3.65rem;}';
 // Added for a seasonal sticker only. THE INSIDE OF THE STICKER IS NOT
-// TOUCHED: the box border gives way to the ornaments, and because they need
-// a wider band than the border had (9.2 against 4), the sticker is made
-// wider by exactly that much (102.4 against 92). What is inside keeps its
-// 84 units of width, so every size, column and line break is the standard
-// sticker's. Only the words beside the rating code are new.
+// TOUCHED: the box border gives way to the ornaments round the label
+// (.sheet is the label, .frameart the border, .inbox the room within it),
+// and what was inside the box keeps its 84 units of width, so every size,
+// column and line break is the standard sticker's. It is set smaller as a
+// whole (.fit, one scale) to stand in that room. Only the words beside the
+// rating code are new.
 const STICKER_SEASON_CSS=
-        '.sticker.season{position:relative;z-index:0;width:102.4rem;border:0;border-radius:0;padding:9.2rem;}'
-        +'.frameart{position:absolute;left:0;top:0;right:0;bottom:0;z-index:-1;pointer-events:none;}'
+        '.sheet{position:relative;overflow:hidden;background:#fff;page-break-after:always;break-inside:avoid;}'
+        +'.sheet:last-child{page-break-after:auto;}'
+        +'.frameart{position:absolute;pointer-events:none;}'
         +'.frameart svg{width:100%;height:100%;display:block;}'
+        +'.inbox{position:absolute;display:flex;align-items:center;justify-content:center;}'
+        +'.fit{position:relative;flex:none;}'
+        +'.sticker.season{position:absolute;left:0;top:0;width:84rem;border:0;border-radius:0;padding:0;transform-origin:0 0;page-break-after:auto;}'
         +'.greet{font-family:"Fraunces",Georgia,"Times New Roman",serif;font-style:italic;font-weight:600;font-size:6rem;line-height:1.05;white-space:nowrap;color:#000;}'
         +'.greet.long{font-size:5.3rem;}'
         +'.wish{font-size:3.3rem;line-height:1.35;white-space:nowrap;}';
@@ -5588,7 +5690,8 @@ function printPackageStickersAs(pkgs,design){
     document.body.appendChild(frame);
     const fdoc=frame.contentDocument||frame.contentWindow.document;
     fdoc.open();
-    fdoc.write('<!DOCTYPE html><html style="font-size:1px;"><head>'
+    // (A seasonal sticker is laid out at the size it prints at from the start.)
+    fdoc.write('<!DOCTYPE html><html style="font-size:'+(season?STICKER_UNIT_MM.toFixed(5)+'mm':'1px')+';"><head>'
         +'<title>Stickers_'+pkgs.length+'pkg_'+new Date().toISOString().slice(0,10)+'</title>'
         +(season?STICKER_FONT_LINK:'')+'<style>'
         // THE PAGE IS THE STICKER. After measuring the sticker\'s real rendered
@@ -5605,6 +5708,14 @@ function printPackageStickersAs(pkgs,design){
 
     const go=()=>{
         try{
+            if(season){
+                // THE PAGE IS THE LABEL, and every sticker is laid out on one:
+                // nothing is left for the printer to fit or to place.
+                const fit=fdoc.createElement('style');
+                fit.textContent='@page{size:'+STICKER_LABEL.w+'mm '+STICKER_LABEL.h+'mm;margin:0;}';
+                fdoc.head.appendChild(fit);
+                stickerLayOut(fdoc,design,1,'mm',STICKER_SHIFT);
+            }else{
             // Measure the stickers\' natural proportions at probe scale (1rem = 1px).
             const els=fdoc.querySelectorAll('.sticker');
             let w0=1,h0=1;
@@ -5616,9 +5727,8 @@ function printPackageStickersAs(pkgs,design){
             fit.textContent='@page{size:103mm '+(pageH+3)+'mm;margin:1.5mm;}'
                 +'.sticker{width:100%;height:'+pageH+'mm;}'; // now fill the page made for it
             fdoc.head.appendChild(fit);
-            // Every sticker now is w0 x h0 design units: the border is drawn for that.
-            if(season)stickerAddFrames(fdoc,design,w0,h0);
             fdoc.documentElement.style.fontSize=u+'mm';
+            }
             document.title='Stickers_'+pkgs.length+'pkg_'+new Date().toISOString().slice(0,10);
             frame.contentWindow.focus();
             frame.contentWindow.print();
@@ -5634,15 +5744,17 @@ function printPackageStickersAs(pkgs,design){
 // A made-up package for the four pictures in Settings.
 const STICKER_SAMPLE={packageId:'DVS12345',customerName:'Sample Customer',customerPhone:'0700 000000',description:'3 dresses, 2 pairs of shoes',numberOfItems:5,company:'Shein'};
 
-// One small picture of a design: the real sticker, drawn at 2.3 px per design unit.
+// One small picture of a design: the real sticker, drawn at 2.3 px per design
+// unit. A seasonal one is shown on its label, at the same size.
 function stickerDesignThumb(holder,designId){
     const U=2.3;
     const season=!!stickerSeason(designId);
+    const per=U/STICKER_UNIT_MM;            // screen dots to a millimetre of label
     const frame=document.createElement('iframe');
     frame.setAttribute('tabindex','-1');
     frame.setAttribute('aria-hidden','true');
     frame.setAttribute('scrolling','no');
-    frame.style.cssText='width:'+((season?102.4:92)*U)+'px;height:'+(130*U)+'px;border:0;display:block;pointer-events:none;background:#fff;';
+    frame.style.cssText='width:'+(season?STICKER_LABEL.w*per:92*U)+'px;height:'+(season?STICKER_LABEL.h*per:130*U)+'px;border:0;display:block;pointer-events:none;background:#fff;';
     holder.appendChild(frame);
     const fdoc=frame.contentDocument||frame.contentWindow.document;
     fdoc.open();
@@ -5654,7 +5766,8 @@ function stickerDesignThumb(holder,designId){
         try{
             const el=fdoc.querySelector('.sticker');
             if(!el)return;
-            if(season)stickerAddFrames(fdoc,designId,el.offsetWidth/U,el.offsetHeight/U);
+            // The picture shows the label as it is meant: in the middle.
+            if(season){stickerLayOut(fdoc,designId,per,'px',0);return;}
             frame.style.height=el.offsetHeight+'px';
         }catch(e){}
     },250);
@@ -5687,6 +5800,43 @@ function renderStickerDesignOptions(){
         box.appendChild(card);
         stickerDesignThumb(card.querySelector('.sdc-thumb'),id);
     });
+    renderStickerShift();
+}
+
+// Where this branch's seasonal stickers sit across the label, in words.
+function stickerShiftWords(mm){
+    if(!mm)return 'In the middle';
+    return Math.abs(mm)+' mm to the '+(mm<0?'left':'right');
+}
+function renderStickerShift(){
+    const words=document.getElementById('stickerShiftValue');
+    if(words)words.textContent=stickerShiftWords(STICKER_SHIFT);
+    const left=document.getElementById('stickerShiftLeftBtn'),right=document.getElementById('stickerShiftRightBtn');
+    if(left)left.disabled=_stickerShiftSaving||STICKER_SHIFT<=-STICKER_LABEL.maxShift;
+    if(right)right.disabled=_stickerShiftSaving||STICKER_SHIFT>=STICKER_LABEL.maxShift;
+}
+// One millimetre to the left (-1) or to the right (1), saved at once for the
+// CURRENT branch.
+var _stickerShiftSaving=false;
+async function saveStickerShift(by){
+    const next=Math.max(-STICKER_LABEL.maxShift,Math.min(STICKER_LABEL.maxShift,STICKER_SHIFT+(by<0?-1:1)));
+    if(_stickerShiftSaving||next===STICKER_SHIFT)return;
+    const status=document.getElementById('stickerShiftStatus');
+    _stickerShiftSaving=true;renderStickerShift();
+    try{
+        const change={labelShift:next,shiftBy:currentUserName||'',shiftAt:new Date().toISOString()};
+        // A branch following the main branch's design has no entry of its own
+        // yet. It gets one now, and keeps the design it is printing.
+        if(!_stickerDesignOwn)change.design=STICKER_DESIGN;
+        await database.ref(bp('settings/stickerDesign')).update(change);
+        STICKER_SHIFT=next;
+        _stickerDesignOwn=true;
+        _stickerDesignBranch=currentBranchId||1;
+        if(status){status.textContent='✓ Saved';status.style.color='#0e7490';setTimeout(()=>status.textContent='',3000);}
+    }catch(e){
+        toast('Error saving: '+e.message,'error');
+    }
+    _stickerShiftSaving=false;renderStickerShift();
 }
 
 async function saveStickerDesign(){
@@ -5695,8 +5845,10 @@ async function saveStickerDesign(){
     try{
         // The CURRENT branch's choice, beside its company profile: branch 1
         // writes Shoppers/settings/stickerDesign, others their own node.
-        await database.ref(bp('settings/stickerDesign')).set({design:id,updatedBy:currentUserName||'',updatedAt:new Date().toISOString()});
+        // update, not set: the position on the label saved beside it stays.
+        await database.ref(bp('settings/stickerDesign')).update({design:id,updatedBy:currentUserName||'',updatedAt:new Date().toISOString()});
         STICKER_DESIGN=id;
+        _stickerDesignOwn=true;
         _stickerDesignPicked=null;
         _stickerDesignBranch=currentBranchId||1;
         _stickerDesignReadAt=Date.now();

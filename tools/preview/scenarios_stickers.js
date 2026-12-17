@@ -31,7 +31,21 @@ const catchPrints = (page) => page.evaluate(() => {
           html: '<!DOCTYPE html>' + d.documentElement.outerHTML,
           stickers: d.querySelectorAll('.sticker').length,
           seasonal: d.querySelectorAll('.sticker.season').length,
-          frames: d.querySelectorAll('.sticker.season > .frameart > svg').length,
+          frames: d.querySelectorAll('.frameart > svg').length,
+          sheets: d.querySelectorAll('.sheet').length,
+          // A seasonal sticker stands on its label: where the label, its border,
+          // the room inside the border and the inside itself are, in millimetres.
+          label: (function () {
+            const sheet = d.querySelector('.sheet');
+            if (!sheet) return null;
+            const mm = (el) => { const r = el.getBoundingClientRect(); const f = 25.4 / 96; return { x: r.left * f, y: r.top * f, w: r.width * f, h: r.height * f }; };
+            const inner = sheet.querySelector('.sticker.season');
+            return {
+              // seen: the inside without the air above its first letters; that is what stands in the middle.
+              sheet: mm(sheet), frame: mm(sheet.querySelector('.frameart')), room: mm(sheet.querySelector('.inbox')), seen: mm(sheet.querySelector('.fit')), inside: mm(inner),
+              scale: inner.style.transform, unit: parseFloat(getComputedStyle(d.documentElement).fontSize) * 25.4 / 96,
+            };
+          })(),
           text: d.body.innerText,
           greetFace: d.fonts ? [...d.fonts].filter((f) => /Fraunces/.test(f.family)).map((f) => f.status).join(',') : '',
           page: (d.head.lastElementChild || {}).textContent || '',
@@ -49,6 +63,8 @@ const catchPrints = (page) => page.evaluate(() => {
             if (d.head.lastElementChild && /@page/.test(d.head.lastElementChild.textContent)) d.head.lastElementChild.disabled = true;
             d.documentElement.style.fontSize = '4px';
             n.style.width = '480px';
+            // (a seasonal inside is measured at its own size, not as set on the label)
+            if (first.classList.contains('season')) first.style.transform = 'none';
             const unit = 4;
             const cs = getComputedStyle(first);
             const box = first.getBoundingClientRect();
@@ -91,6 +107,35 @@ const insideDiffers = (a, b) => {
   return '';
 };
 
+// What is wrong with how a seasonal sticker stands on its label; '' when
+// nothing is. shift: how far Settings moved it across (mm, minus is left).
+const offTheLabel = (doc, shift) => {
+  const L = doc && doc.label;
+  if (!L) return 'it is not laid out on a label';
+  const near = (a, b, t) => Math.abs(a - b) <= (t || 0.15);
+  if (!/^@page\{size:101\.6mm 152\.4mm;margin:0;\}$/.test(doc.page)) return 'the page is not the label: ' + doc.page;
+  if (!near(L.sheet.w, 101.6) || !(L.sheet.h > 151.9 && L.sheet.h <= 152.4)) return 'the label is ' + L.sheet.w.toFixed(1) + ' x ' + L.sheet.h.toFixed(1);
+  if (!near(L.unit, 100 / 92, 0.002)) return 'the inside is not laid out at the standard sticker\'s size: unit ' + L.unit.toFixed(4) + ' mm';
+  const left = L.frame.x - L.sheet.x, right = L.sheet.x + 101.6 - (L.frame.x + L.frame.w);
+  const top = L.frame.y - L.sheet.y, bottom = L.sheet.y + 152.4 - (L.frame.y + L.frame.h);
+  if (!near(left - right, 2 * (shift || 0))) return 'border ' + left.toFixed(2) + ' mm from the left edge, ' + right.toFixed(2) + ' from the right (moved ' + (shift || 0) + ')';
+  if (!near(top, bottom)) return 'border ' + top.toFixed(2) + ' mm from the top, ' + bottom.toFixed(2) + ' from the bottom';
+  if (left < 1 || right < 1 || top < 1) return 'the border is too near an edge: ' + [left, right, top].map((v) => v.toFixed(2)).join(' ');
+  // The ornaments reach 7.5 mm in from the border's edge; the room starts at 8.8.
+  if (!near(L.room.x - L.frame.x, 8.8) || !near(L.room.y - L.frame.y, 8.8) || !near(L.frame.w - L.room.w, 17.6) || !near(L.frame.h - L.room.h, 17.6)) return 'the room inside the border is not 8.8 mm in';
+  const k = /^scale\(([\d.]+)\)$/.exec(L.scale || '');
+  if (!k || !(Number(k[1]) > 0.5 && Number(k[1]) <= 1)) return 'the inside is not set smaller as a whole: ' + L.scale;
+  // The inside is what is seen of it plus the air above its first letters (2.5 mm at most).
+  const air = L.seen.y - L.inside.y;
+  if (!near(L.inside.x, L.seen.x) || !near(L.inside.w, L.seen.w) || !near(L.inside.y + L.inside.h, L.seen.y + L.seen.h) || air < 0.3 || air > 2.5) return 'the inside and what is seen of it do not agree: air ' + air.toFixed(2);
+  const gapL = L.seen.x - L.room.x, gapR = L.room.x + L.room.w - (L.seen.x + L.seen.w);
+  const gapT = L.seen.y - L.room.y, gapB = L.room.y + L.room.h - (L.seen.y + L.seen.h);
+  if (gapL < 0 || gapR < 0 || gapT < 0 || gapB < 0) return 'the inside reaches out of its room: ' + [gapL, gapR, gapT, gapB].map((v) => v.toFixed(2)).join(' ');
+  if (!near(gapL, gapR, 0.25) || !near(gapT, gapB, 0.25)) return 'the inside is not in the middle: ' + [gapL, gapR, gapT, gapB].map((v) => v.toFixed(2)).join(' ');
+  if (Math.min(gapL, gapT) > 1) return 'the inside could be larger: ' + [gapL, gapT].map((v) => v.toFixed(2)).join(' ');
+  return '';
+};
+
 const printNow = async (page, sleep, pkgs) => {
   const before = await page.evaluate(() => window.__PRINTS.length);
   await page.evaluate((list) => printPackageStickers(list), pkgs);
@@ -104,9 +149,9 @@ const printNow = async (page, sleep, pkgs) => {
 
 // Draws a kept sticker document as a printer of 203 dots an inch would get it.
 const draw = async (page, doc, file) => {
-  const mm = /@page\{size:([\d.]+)mm ([\d.]+)mm/.exec(doc.page) || [0, 103, 150];
+  const mm = /@page\{size:([\d.]+)mm ([\d.]+)mm;margin:([\d.]+)/.exec(doc.page) || [0, 103, 150, 1.5];
   const view = await page.browser().newPage();
-  const px = (v) => Math.round((Number(v) - 3) * 96 / 25.4);
+  const px = (v) => Math.round((Number(v) - 2 * Number(mm[3])) * 96 / 25.4);
   await view.setViewport({ width: px(mm[1]), height: px(mm[2]) * doc.stickers, deviceScaleFactor: 203 / 96 });
   await view.emulateMediaType('print');
   await view.setContent(doc.html, { waitUntil: 'networkidle0' });
@@ -183,6 +228,8 @@ module.exports = {
         check(id + ': prints with its border and greeting', !!doc && doc.seasonal === 1 && doc.frames === 1 && t.includes(wishes[id][0]) && t.includes(wishes[id][1]) && /Scan to rate\s*$/.test(t.trim()), t);
         const diff = doc && std ? insideDiffers(std.inside, doc.inside) : 'nothing to compare';
         check(id + ': inside the border everything is where and as it is on the standard sticker', diff === '', diff);
+        const off = offTheLabel(doc, 0);
+        check(id + ': made for the label, border the same distance from both sides and both ends, inside in the middle', off === '', off);
         check(id + ': no "Rate Us" words, every package detail still there', !!doc && !/Rate Us/.test(t) && ['YOUR PERSONAL SHOPPER', 'SHEIN', '2026-12-17', 'ID: DVS0TEST', 'Customer: Sample Customer', 'Phone: 0700 000000', 'Desc: 3 dresses, 2 pairs of shoes', 'Items: 5', 'Balance: UGX 15,000', 'COMPLETE'].every((x) => t.includes(x)), t);
         check(id + ': both codes are on it', !!doc && (doc.html.match(/<img class="(mainqr|footqr)" src="data:image\/png/g) || []).length === 2);
         check(id + ': the greeting is in the display face', !!doc && /loaded/.test(doc.greetFace), doc && doc.greetFace);
@@ -192,9 +239,41 @@ module.exports = {
       // 5. Two packages at once, one with much more on it: one border each, both whole.
       await choose(page, sleep, 'christmas');
       const two = await printNow(page, sleep, [PKG, LONG]);
-      check('two stickers at once: a border on each', !!two && two.stickers === 2 && two.seasonal === 2 && two.frames === 2, two && JSON.stringify([two.stickers, two.seasonal, two.frames]));
+      check('two stickers at once: a label and a border for each', !!two && two.stickers === 2 && two.seasonal === 2 && two.frames === 2 && two.sheets === 2, two && JSON.stringify([two.stickers, two.seasonal, two.frames, two.sheets]));
       check('the long one keeps its greeting and its details', !!two && two.text.includes('kitchen towels') && two.text.includes('Ref: SF-1234567') && two.text.includes('MISSING ITEMS') && (two.text.match(/Merry Christmas/g) || []).length === 2, two && two.text);
       if (two) await draw(page, two, path.join(out, 'stickers-print-two.png'));
+
+      // 5b. Position on the label: one millimetre at a time, saved at once,
+      // and the choice of design keeps it.
+      const shiftRow = () => page.evaluate(() => ({ words: document.getElementById('stickerShiftValue').textContent, left: document.getElementById('stickerShiftLeftBtn').disabled, right: document.getElementById('stickerShiftRightBtn').disabled }));
+      const moveBy = async (n) => { for (let i = 0; i < Math.abs(n); i++) { await page.evaluate((b) => document.getElementById(b).click(), n < 0 ? 'stickerShiftLeftBtn' : 'stickerShiftRightBtn'); await sleep(250); } };
+      await openSettings(page, sleep);
+      let row = await shiftRow();
+      check('Settings shows the position: in the middle to begin with', row.words === 'In the middle' && !row.left && !row.right, JSON.stringify(row));
+      await moveBy(-3);
+      row = await shiftRow();
+      w = await lastWrite(page);
+      check('"Move left" three times: 3 mm to the left, saved for the branch without touching the design', row.words === '3 mm to the left' && !!w && w.op === 'update' && w.path === 'Shoppers/settings/stickerDesign' && w.value.labelShift === -3 && !('design' in w.value) && w.value.shiftBy === 'Amina Nakato', JSON.stringify([row, w]));
+      await page.evaluate(() => { document.querySelector('.sticker-shift').scrollIntoView({ block: 'center' }); });
+      await sleep(400);
+      await shot('settings-position');
+      let moved = await printNow(page, sleep, [PKG]);
+      let off = offTheLabel(moved, -3);
+      check('the next sticker stands 3 mm to the left, border and inside together', off === '' && !!moved && moved.text.includes('Merry Christmas'), off);
+      if (moved) await draw(page, moved, path.join(out, 'stickers-print-moved-left.png'));
+      await choose(page, sleep, 'new_year');
+      await choose(page, sleep, 'christmas');
+      moved = await printNow(page, sleep, [PKG]);
+      off = offTheLabel(moved, -3);
+      check('choosing another design and back keeps the position', off === '' && (await page.evaluate(() => database.ref('Shoppers/settings/stickerDesign').once('value').then((s) => s.val().labelShift))) === -3, off);
+      await moveBy(-3);
+      row = await shiftRow();
+      check('it cannot be moved off the label: 4 mm is the most', row.words === '4 mm to the left' && row.left && !row.right, JSON.stringify(row));
+      await moveBy(4);
+      row = await shiftRow();
+      moved = await printNow(page, sleep, [PKG]);
+      off = offTheLabel(moved, 0);
+      check('and back to the middle', row.words === 'In the middle' && off === '', JSON.stringify(row) + ' ' + off);
 
       // 6. Changed on another computer: the next sticker follows within a minute.
       await page.evaluate(() => database.ref('Shoppers/settings/stickerDesign').set({ design: 'ramadan', updatedBy: 'someone else', updatedAt: new Date().toISOString() }));
@@ -210,34 +289,51 @@ module.exports = {
       doc = await printNow(page, sleep, [PKG]);
       check('an unknown design prints the standard sticker', !!doc && doc.seasonal === 0 && /Rate Us/.test(doc.text), doc && doc.text);
 
-      // 8. Back to Standard: byte for byte the sticker of step 1.
+      // 8. Back to Standard: byte for byte the sticker of step 1, also when
+      // the seasonal ones are moved across the label.
       await openSettings(page, sleep);
+      await moveBy(-3);
       await choose(page, sleep, 'standard');
       w = await lastWrite(page);
       check('Standard can be chosen again', !!w && w.value && w.value.design === 'standard', JSON.stringify(w));
       doc = await printNow(page, sleep, [PKG]);
-      check('and prints exactly what it printed before any choice', !!doc && !!std && doc.html === std.html);
+      check('and prints exactly what it printed before any choice, though the seasonal ones are moved 3 mm', !!doc && !!std && doc.html === std.html && (await page.evaluate(() => STICKER_SHIFT)) === -3);
 
       // 9. Another branch: follows the main choice until it makes its own.
       await page.evaluate(() => database.ref('Shoppers/settings/stickerDesign').set({ design: 'new_year' }));
       await page.evaluate(() => { currentBranchId = 2; });
       doc = await printNow(page, sleep, [PKG]);
       check('a branch with no choice of its own follows the main one', !!doc && doc.text.includes('Happy New Year'), doc && doc.text);
+      // The main branch is moved 2 mm: that is its printer's, not this branch's.
+      await page.evaluate(() => database.ref('Shoppers/settings/stickerDesign').update({ labelShift: 2 }));
+      await page.evaluate(() => { _stickerDesignReadAt = 0; });
+      doc = await printNow(page, sleep, [PKG]);
+      off = offTheLabel(doc, 0);
+      check('but not the main branch\'s position: its own printer starts in the middle', off === '', off);
+      await openSettings(page, sleep);
+      await moveBy(1);
+      w = await lastWrite(page);
+      check('moving it there makes the branch its own entry, with the design it was following', !!w && w.path === 'Shoppers/2/settings/stickerDesign' && w.value.labelShift === 1 && w.value.design === 'new_year', JSON.stringify(w));
+      doc = await printNow(page, sleep, [PKG]);
+      off = offTheLabel(doc, 1);
+      check('and its stickers stand 1 mm to the right, still Happy New Year', off === '' && !!doc && doc.text.includes('Happy New Year'), off);
       await openSettings(page, sleep);
       await choose(page, sleep, 'ramadan');
       w = await lastWrite(page);
       check('its own choice is saved under the branch', !!w && w.path === 'Shoppers/2/settings/stickerDesign' && w.value.design === 'ramadan', JSON.stringify(w));
       await page.evaluate(() => { currentBranchId = 1; });
       doc = await printNow(page, sleep, [PKG]);
-      check('and leaves the main branch as it was', !!doc && doc.text.includes('Happy New Year'), doc && doc.text);
+      off = offTheLabel(doc, 2);
+      check('and leaves the main branch as it was', !!doc && doc.text.includes('Happy New Year') && off === '', (doc && doc.text) + ' ' + off);
 
       console.log(passed + ' of ' + (passed + failed) + ' checks passed');
     },
   },
 
   // A package with as much on it as a real busy one (made-up details of the
-  // same lengths): how it sits on the 100 x 150 mm label. Saves each design
+  // same lengths): how it sits on the 4 x 6 inch label. Saves each design
   // as the PDF the printer would be sent, and says its page size and pages.
+  // STICKER_SHIFT_MM=-3 lays the seasonal ones out as moved by Settings.
   stickerslabel: {
     steps: async ({ page, sleep }) => {
       const out = path.resolve(process.argv[3]);
@@ -249,7 +345,7 @@ module.exports = {
       const busy = { packageId: 'DVS0BUSY', sofdasTrackingNumber: '#ABCDEFGHIJKL', customerName: 'Sample Customer1234', customerPhone: '256700000000', description: 'Clothes', numberOfItems: 14, isMissing: true, missingItemsCount: 0, staff_id: 'sample', sofdasOrderId: '12345', balance: 123450, company: 'Shein', date: '2026-12-17' };
       let standard = null;
       for (const id of (process.env.STICKER_DESIGNS || 'standard,christmas,new_year,ramadan').split(',')) {
-        await page.evaluate((d) => database.ref('Shoppers/settings/stickerDesign').set({ design: d }), id);
+        await page.evaluate((d, shift) => database.ref('Shoppers/settings/stickerDesign').set(shift ? { design: d, labelShift: shift } : { design: d }), id, Number(process.env.STICKER_SHIFT_MM || 0));
         await page.evaluate(() => { if (typeof _stickerDesignReadAt !== 'undefined') _stickerDesignReadAt = 0; });
         const doc = await printNow(page, sleep, [busy]);
         if (!doc) { console.log('FAIL  ' + id + ': nothing printed'); continue; }
@@ -264,9 +360,27 @@ module.exports = {
         const ratio = Number(mm[2]) / Number(mm[1]);
         console.log(id + ': page ' + mm[1] + ' x ' + mm[2] + ' mm (height ' + ratio.toFixed(3) + ' x width; the label is 1.500), ' + pages + ' page(s) -> ' + file);
         if (id === 'standard') standard = doc;
-        else if (standard) { const diff = insideDiffers(standard.inside, doc.inside); check(id + ': a full sticker has the same inside as the standard one', diff === '', diff); }
+        else {
+          if (standard) { const diff = insideDiffers(standard.inside, doc.inside); check(id + ': a full sticker has the same inside as the standard one', diff === '', diff); }
+          const off = offTheLabel(doc, Number(process.env.STICKER_SHIFT_MM || 0));
+          check(id + ': a full sticker is one label, border even, inside in the middle', off === '' && pages === 1, off + ' pages ' + pages);
+          if (doc.label) console.log('      inside set to ' + doc.label.scale + ': ' + doc.label.seen.w.toFixed(1) + ' x ' + doc.label.seen.h.toFixed(1) + ' mm seen (air above the first letters ' + (doc.label.seen.y - doc.label.inside.y).toFixed(2) + ' mm) in a room of ' + doc.label.room.w.toFixed(1) + ' x ' + doc.label.room.h.toFixed(1) + ' mm');
+        }
         await draw(page, doc, path.join(out, 'stickers-label-' + id + '.png'));
       }
+      // Several at once: one label each, never an empty one after them.
+      await page.evaluate(() => database.ref('Shoppers/settings/stickerDesign').set({ design: 'christmas' }));
+      await page.evaluate(() => { _stickerDesignReadAt = 0; });
+      const three = await printNow(page, sleep, [busy, PKG, LONG]);
+      if (three) {
+        const view = await page.browser().newPage();
+        await view.setContent(three.html, { waitUntil: 'networkidle0' });
+        await view.evaluate(() => document.fonts.ready);
+        const pdf = await view.pdf({ path: path.join(out, 'stickers-label-three.pdf'), preferCSSPageSize: true, printBackground: true });
+        await view.close();
+        const pages = (Buffer.from(pdf).toString('latin1').match(/\/Type\s*\/Page[^s]/g) || []).length;
+        check('three seasonal stickers at once are three labels, no empty one', pages === 3 && three.sheets === 3, 'pages ' + pages + ', labels ' + three.sheets);
+      } else check('three seasonal stickers at once print', false);
     },
   },
 
