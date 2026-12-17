@@ -246,7 +246,7 @@ module.exports = {
         await database.ref('Shoppers/settings/company').set({ name: 'Your Personal Shopper', address: 'CORNER HOUSE OPP THE BUSINESS CENTRE KAMWOKYA.', phone: '+256700000000', email: 'info@yourcompanyname.com', logo: 'icon.jpeg' });
         await loadCompanySettings();
       });
-      const busy = { packageId: '5ABC69QM', sofdasTrackingNumber: '#YPSABCDEFGHI', customerName: 'Sample Customer4905', customerPhone: '256700000000', description: 'Kaveera', numberOfItems: 16, isMissing: true, missingItemsCount: 0, staff_id: 'sample', sofdasOrderId: '15557', balance: 287120, company: 'Shein', date: '2026-12-17' };
+      const busy = { packageId: 'DVS0BUSY', sofdasTrackingNumber: '#ABCDEFGHIJKL', customerName: 'Sample Customer1234', customerPhone: '256700000000', description: 'Clothes', numberOfItems: 14, isMissing: true, missingItemsCount: 0, staff_id: 'sample', sofdasOrderId: '12345', balance: 123450, company: 'Shein', date: '2026-12-17' };
       let standard = null;
       for (const id of (process.env.STICKER_DESIGNS || 'standard,christmas,new_year,ramadan').split(',')) {
         await page.evaluate((d) => database.ref('Shoppers/settings/stickerDesign').set({ design: d }), id);
