@@ -36,6 +36,7 @@ script of the page.
 | `open`, `kenya`, `golive`, `shop`, `readonly`, `offline` | Settings → SafeBoda delivery, with a pretend server |
 | `real` | The SafeBoda section against the real server (status only, nothing saved) |
 | `realmonth` | This month's real records through the tables; prints counts only |
+| `stickers` | Sticker designs: the four choices in Settings, saving one, and what the dashboard then prints (kept, not sent to a printer, and drawn into `out\`); the standard sticker byte for byte as before (32 checks). `stickersold` on a folder holding an older `index.html` keeps that page's standard sticker for `cmp out\stickers-standard.html out\stickers-standard-old.html` |
 
 ## Old page against new page (download)
 
