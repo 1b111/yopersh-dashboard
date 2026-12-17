@@ -36,11 +36,60 @@ const catchPrints = (page) => page.evaluate(() => {
           greetFace: d.fonts ? [...d.fonts].filter((f) => /Fraunces/.test(f.family)).map((f) => f.status).join(',') : '',
           page: (d.head.lastElementChild || {}).textContent || '',
           box: first ? [first.offsetWidth, first.offsetHeight] : null,
+          // Where everything inside the first sticker sits, in the sticker's own
+          // units, measured from the corner of its inside (within the border and
+          // the room it keeps): [what, left, top, width, height].
+          inside: (function () {
+            if (!first) return [];
+            // Every design is measured the same way, so that a line which only
+            // just fits does not break in one and not in the other: at its own
+            // natural size (the rule that stretches it over its page switched
+            // off), 4 screen dots to the unit. This runs last, after the
+            // document was kept, and the frame is thrown away afterwards.
+            if (d.head.lastElementChild && /@page/.test(d.head.lastElementChild.textContent)) d.head.lastElementChild.disabled = true;
+            d.documentElement.style.fontSize = '4px';
+            n.style.width = '480px';
+            const unit = 4;
+            const cs = getComputedStyle(first);
+            const box = first.getBoundingClientRect();
+            const x0 = box.left + parseFloat(cs.borderLeftWidth) + parseFloat(cs.paddingLeft);
+            const y0 = box.top + parseFloat(cs.borderTopWidth) + parseFloat(cs.paddingTop);
+            const r2 = (v) => Math.round(v / unit * 100) / 100;
+            const list = [['inside', 0, 0, r2(first.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)), r2(first.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom))]];
+            first.querySelectorAll('.hdr, .hdr > div, .rule, .corow, .co, .dt, .ref, .bodyrow, .mainqr, .det, .det > div, .balbox, .badge, .foot, .footqr, .scan').forEach((el) => {
+              const r = el.getBoundingClientRect();
+              list.push([el.className || 'div', r2(r.left - x0), r2(r.top - y0), r2(r.width), r2(r.height), getComputedStyle(el).fontSize && r2(parseFloat(getComputedStyle(el).fontSize)), getComputedStyle(el).fontFamily.split(',')[0]]);
+            });
+            return list;
+          })(),
         });
       };
     }));
   }).observe(document.body, { childList: true });
 });
+
+// The first place where the inside of sticker b is not the inside of sticker
+// a: same pieces, same place, same size, same letter size and face. Two
+// things are allowed at the foot, where the words are the new ones. The code
+// and the words stand centred as a pair, so beside a longer line of words the
+// rating code sits further left: its left edge is not held. And the greeting,
+// the wish and "Scan to rate" are together half a unit (half a millimetre)
+// less tall than "Rate Us", the stars and "Scan to rate": the foot, and so
+// the whole inside, may be that much shorter.
+const insideDiffers = (a, b) => {
+  if (!a || !b || a.length !== b.length) return 'not the same pieces (' + (a || []).length + ' against ' + (b || []).length + ')';
+  for (let i = 0; i < a.length; i++) {
+    if (a[i][0] !== b[i][0]) return 'piece ' + i + ' is ' + b[i][0] + ', was ' + a[i][0];
+    for (let k = 1; k < a[i].length; k++) {
+      if ((a[i][0] === 'footqr' || a[i][0] === 'scan') && (k === 1 || k === 3)) continue;
+      if (a[i][0] === 'scan' && k === 2) continue;
+      const atFoot = (a[i][0] === 'inside' || a[i][0] === 'foot') && k === 4 || a[i][0] === 'footqr' && k === 2;
+      const same = typeof a[i][k] === 'number' ? Math.abs(a[i][k] - b[i][k]) <= (atFoot ? 0.6 : 0.2) : a[i][k] === b[i][k];
+      if (!same) return a[i][0] + ' #' + i + ' ' + ['', 'left', 'top', 'width', 'height', 'letter size', 'face'][k] + ' ' + b[i][k] + ', was ' + a[i][k];
+    }
+  }
+  return '';
+};
 
 const printNow = async (page, sleep, pkgs) => {
   const before = await page.evaluate(() => window.__PRINTS.length);
@@ -131,7 +180,9 @@ module.exports = {
         if (id !== 'christmas') await choose(page, sleep, id);
         const doc = await printNow(page, sleep, [PKG]);
         const t = doc ? doc.text : '';
-        check(id + ': prints with its border and greeting', !!doc && doc.seasonal === 1 && doc.frames === 1 && t.includes(wishes[id][0]) && t.includes(wishes[id][1]) && /Scan to rate us/.test(t), t);
+        check(id + ': prints with its border and greeting', !!doc && doc.seasonal === 1 && doc.frames === 1 && t.includes(wishes[id][0]) && t.includes(wishes[id][1]) && /Scan to rate\s*$/.test(t.trim()), t);
+        const diff = doc && std ? insideDiffers(std.inside, doc.inside) : 'nothing to compare';
+        check(id + ': inside the border everything is where and as it is on the standard sticker', diff === '', diff);
         check(id + ': no "Rate Us" words, every package detail still there', !!doc && !/Rate Us/.test(t) && ['YOUR PERSONAL SHOPPER', 'SHEIN', '2026-12-17', 'ID: DVS0TEST', 'Customer: Sample Customer', 'Phone: 0700 000000', 'Desc: 3 dresses, 2 pairs of shoes', 'Items: 5', 'Balance: UGX 15,000', 'COMPLETE'].every((x) => t.includes(x)), t);
         check(id + ': both codes are on it', !!doc && (doc.html.match(/<img class="(mainqr|footqr)" src="data:image\/png/g) || []).length === 2);
         check(id + ': the greeting is in the display face', !!doc && /loaded/.test(doc.greetFace), doc && doc.greetFace);
@@ -181,6 +232,41 @@ module.exports = {
       check('and leaves the main branch as it was', !!doc && doc.text.includes('Happy New Year'), doc && doc.text);
 
       console.log(passed + ' of ' + (passed + failed) + ' checks passed');
+    },
+  },
+
+  // A package with as much on it as a real busy one (made-up details of the
+  // same lengths): how it sits on the 100 x 150 mm label. Saves each design
+  // as the PDF the printer would be sent, and says its page size and pages.
+  stickerslabel: {
+    steps: async ({ page, sleep }) => {
+      const out = path.resolve(process.argv[3]);
+      await catchPrints(page);
+      await page.evaluate(async () => {
+        await database.ref('Shoppers/settings/company').set({ name: 'Your Personal Shopper', address: 'CORNER HOUSE OPP THE BUSINESS CENTRE KAMWOKYA.', phone: '+256700000000', email: 'info@yourcompanyname.com', logo: 'icon.jpeg' });
+        await loadCompanySettings();
+      });
+      const busy = { packageId: '5ABC69QM', sofdasTrackingNumber: '#YPSABCDEFGHI', customerName: 'Sample Customer4905', customerPhone: '256700000000', description: 'Kaveera', numberOfItems: 16, isMissing: true, missingItemsCount: 0, staff_id: 'sample', sofdasOrderId: '15557', balance: 287120, company: 'Shein', date: '2026-12-17' };
+      let standard = null;
+      for (const id of (process.env.STICKER_DESIGNS || 'standard,christmas,new_year,ramadan').split(',')) {
+        await page.evaluate((d) => database.ref('Shoppers/settings/stickerDesign').set({ design: d }), id);
+        await page.evaluate(() => { if (typeof _stickerDesignReadAt !== 'undefined') _stickerDesignReadAt = 0; });
+        const doc = await printNow(page, sleep, [busy]);
+        if (!doc) { console.log('FAIL  ' + id + ': nothing printed'); continue; }
+        const mm = /@page\{size:([\d.]+)mm ([\d.]+)mm/.exec(doc.page) || [0, 0, 0];
+        const view = await page.browser().newPage();
+        await view.setContent(doc.html, { waitUntil: 'networkidle0' });
+        await view.evaluate(() => document.fonts.ready);
+        const file = path.join(out, 'stickers-label-' + id + '.pdf');
+        const pdf = await view.pdf({ path: file, preferCSSPageSize: true, printBackground: true });
+        await view.close();
+        const pages = (Buffer.from(pdf).toString('latin1').match(/\/Type\s*\/Page[^s]/g) || []).length;
+        const ratio = Number(mm[2]) / Number(mm[1]);
+        console.log(id + ': page ' + mm[1] + ' x ' + mm[2] + ' mm (height ' + ratio.toFixed(3) + ' x width; the label is 1.500), ' + pages + ' page(s) -> ' + file);
+        if (id === 'standard') standard = doc;
+        else if (standard) { const diff = insideDiffers(standard.inside, doc.inside); check(id + ': a full sticker has the same inside as the standard one', diff === '', diff); }
+        await draw(page, doc, path.join(out, 'stickers-label-' + id + '.png'));
+      }
     },
   },
 

@@ -2852,9 +2852,9 @@ input[type="checkbox"], input[type="radio"] {
             .sticker-design-card{display:block;text-align:left;font:inherit;color:inherit;cursor:pointer;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-md);padding:11px;transition:border-color .15s;}
             .sticker-design-card:hover{border-color:var(--border-2);}
             .sticker-design-card.picked{border-color:var(--navy-600);box-shadow:0 0 0 1px var(--navy-600);}
-            .sticker-design-card .sdc-thumb{border:1px solid var(--border);border-radius:6px;overflow:hidden;background:#fff;width:230px;min-height:325px;}
+            .sticker-design-card .sdc-thumb{border:1px solid var(--border);border-radius:6px;overflow:hidden;background:#fff;width:236px;min-height:312px;display:flex;justify-content:center;}
             .sticker-design-card .sdc-name{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:13.5px;font-weight:700;color:var(--text);}
-            .sticker-design-card .sdc-hint{font-size:11.5px;color:var(--text-3);margin-top:2px;max-width:230px;line-height:1.4;}
+            .sticker-design-card .sdc-hint{font-size:11.5px;color:var(--text-3);margin-top:2px;max-width:236px;line-height:1.4;}
             .sticker-design-card .sdc-inuse{font-size:9.5px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:#0e7490;border:1px solid #0e7490;border-radius:20px;padding:1px 7px;}
         </style>
         <div class="section">
@@ -5337,8 +5337,10 @@ function stickerQr(text,px){
 // nothing is chosen. A seasonal design keeps every field of it; it changes
 // two things only: the plain border becomes a fine line carrying small
 // ornaments, and "Rate Us" with the stars gives way to a greeting (the rating
-// code stays). The dispatch app draws the same designs on the stickers it
-// prints (lib/services/sticker_design.dart there): keep the two in step.
+// code and "Scan to rate" stay). The dispatch app has the same designs on ITS
+// sticker (lib/services/sticker_design.dart there). The two stickers are
+// different and stay different: each keeps its own fonts, sizes and layout;
+// only the ornaments and the greeting words are shared.
 // Saved at settings/stickerDesign as {design, updatedBy, updatedAt}.
 //
 // The ornaments are black only (a thermal printer has no grey), each drawn in
@@ -5407,11 +5409,14 @@ async function loadStickerDesign(force){
     return STICKER_DESIGN;
 }
 
-// The border of a seasonal sticker W x H design units (the sticker is 92
-// wide): a fine line with an ornament at each corner and evenly along every
-// side, a small one between each two. Every ornament clears the line behind
-// it so it prints cleanly. Same drawing as StickerArt.frameSvg in the app.
-const STICKER_FRAME={ornament:5,small:1.4,pitch:11.5,inset:0.6,line:0.32};
+// The border of a seasonal sticker W x H design units (a seasonal sticker is
+// 102.4 wide): a fine line with an ornament at each corner and evenly along
+// every side, a small one between each two. Every ornament clears the line
+// behind it so it prints cleanly. Same drawing as StickerArt.frameSvg in the
+// app. The ornaments reach 8 in from the edge; the band is 9.2.
+// (17 Dec 2026: the bells were 5 and printed too small; the user asked for
+// bigger ones.)
+const STICKER_FRAME={ornament:7.4,small:1.9,pitch:16,inset:0.6,line:0.4};
 function stickerFrameSvg(designId,W,H){
     const d=stickerSeason(designId);
     if(!d||!(W>0)||!(H>0))return '';
@@ -5514,7 +5519,7 @@ function buildStickerHtml(pkg,designId){
         +   (season
             ?   '<div class="greet'+(greet.length>16?' long':'')+'">'+escapeHtml(greet)+'</div>'
             +   '<div class="wish">'+escapeHtml(season.wish)+'</div>'
-            +   '<div class="scan">Scan to rate us</div>'
+            +   '<div class="scan">Scan to rate</div>'
             :   '<div class="rateb">Rate Us</div>'
             +   '<div class="stars">★★★★★</div>'
             +   '<div class="scan">Scan to rate</div>')
@@ -5549,19 +5554,19 @@ const STICKER_CSS=
         +'.rateb{font-weight:800;font-size:4.9rem;}'
         +'.stars{color:#f2b01e;font-size:4.5rem;letter-spacing:0.9rem;}'
         +'.scan{color:#999;font-size:3.65rem;}';
-// Added for a seasonal sticker only: no box border (the ornaments are the
-// border), room for them all round, and the greeting.
+// Added for a seasonal sticker only. THE INSIDE OF THE STICKER IS NOT
+// TOUCHED: the box border gives way to the ornaments, and because they need
+// a wider band than the border had (9.2 against 4), the sticker is made
+// wider by exactly that much (102.4 against 92). What is inside keeps its
+// 84 units of width, so every size, column and line break is the standard
+// sticker's. Only the words beside the rating code are new.
 const STICKER_SEASON_CSS=
-        '.sticker.season{position:relative;z-index:0;border:0;border-radius:0;padding:7.2rem 7.5rem 7rem;}'
+        '.sticker.season{position:relative;z-index:0;width:102.4rem;border:0;border-radius:0;padding:9.2rem;}'
         +'.frameart{position:absolute;left:0;top:0;right:0;bottom:0;z-index:-1;pointer-events:none;}'
         +'.frameart svg{width:100%;height:100%;display:block;}'
-        +'.season .mainqr{width:37rem;height:37rem;}'
-        +'.season .rule.thin{border-top:0.35rem solid #000;}'
-        +'.season .foot{gap:3.2rem;}'
         +'.greet{font-family:"Fraunces",Georgia,"Times New Roman",serif;font-style:italic;font-weight:600;font-size:6rem;line-height:1.05;white-space:nowrap;color:#000;}'
         +'.greet.long{font-size:5.3rem;}'
-        +'.wish{font-size:3.2rem;margin-top:0.7rem;white-space:nowrap;color:#000;}'
-        +'.season .scan{color:#000;font-size:2.9rem;margin-top:0.4rem;}';
+        +'.wish{font-size:3.3rem;line-height:1.35;white-space:nowrap;}';
 
 function printPackageStickers(pkgs){
     if(!pkgs||!pkgs.length){toast('No packages to print','warning');return;}
@@ -5629,15 +5634,15 @@ function printPackageStickersAs(pkgs,design){
 // A made-up package for the four pictures in Settings.
 const STICKER_SAMPLE={packageId:'DVS12345',customerName:'Sample Customer',customerPhone:'0700 000000',description:'3 dresses, 2 pairs of shoes',numberOfItems:5,company:'Shein'};
 
-// One small picture of a design: the real sticker, drawn at 2.5 px per design unit.
+// One small picture of a design: the real sticker, drawn at 2.3 px per design unit.
 function stickerDesignThumb(holder,designId){
-    const U=2.5;
+    const U=2.3;
     const season=!!stickerSeason(designId);
     const frame=document.createElement('iframe');
     frame.setAttribute('tabindex','-1');
     frame.setAttribute('aria-hidden','true');
     frame.setAttribute('scrolling','no');
-    frame.style.cssText='width:'+(92*U)+'px;height:'+(130*U)+'px;border:0;display:block;pointer-events:none;background:#fff;';
+    frame.style.cssText='width:'+((season?102.4:92)*U)+'px;height:'+(130*U)+'px;border:0;display:block;pointer-events:none;background:#fff;';
     holder.appendChild(frame);
     const fdoc=frame.contentDocument||frame.contentWindow.document;
     fdoc.open();
