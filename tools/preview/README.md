@@ -40,6 +40,20 @@ script of the page.
 | `reconreal` | The real SafeBoda trips through the reconciliation window; prints figures only. `RECON_BRANCH=2` for Kenya, `RECON_FROM` / `RECON_TO` for the dates, `RECON_TRIPS=<file>` to use a saved copy of the trips instead of reading the database |
 | `stickers` | Sticker designs: the four choices in Settings, saving one, and what the dashboard then prints (kept, not sent to a printer, and drawn into `out\`); the standard sticker byte for byte as before; a seasonal sticker made for the 4 x 6 inch label (border even all round, the standard inside untouched in the middle) and the position setting that moves it across (47 checks). `stickerslabel` lays a full package out for each design, saves the PDFs a printer would get and counts their pages (`STICKER_SHIFT_MM=-3` to see it moved). `stickersold` on a folder holding an older `index.html` keeps that page's standard sticker for `cmp out\stickers-standard.html out\stickers-standard-old.html` |
 
+## SafeBoda reconciliation on the real trips
+
+```
+node real_recon.js [url] [branch] [from] [to]
+node recon_pdf.js <out.pdf> [saved trips.json] ["YYYY-MM-DD HH:MM"]
+```
+
+`real_recon.js` opens a dashboard page (the live one by default) against the
+real database with every write switched off, generates the reconciliation
+for a branch and two dates, and prints the figures and what the reading
+downloaded. `recon_pdf.js` makes one PDF for both branches from the day each
+went live to now, with the page's own figures code. Both only read. The PDF
+holds customers' names: save it outside this folder.
+
 ## Old page against new page (download)
 
 ```
