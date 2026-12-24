@@ -14287,5 +14287,704 @@ if(document.readyState !== 'loading') mount();
 })();
 </script>
 
+<!-- ── SAFEBODA RECONCILIATION (added) ──────────────────────────────────────
+     Statements and reports → SafeBoda reconciliation. Every SafeBoda trip
+     booked between two dates for the branch on show: what SafeBoda charged
+     for the trips it completed, the handling fee, what the clients pay, the
+     totals, the same by day, an Excel file and a page to print or save as a
+     PDF. It is there to check SafeBoda's wallet statement against our own
+     trip records.
+
+     How a trip is read:
+       completed      SafeBoda reported the trip ended. Its price is the cost.
+       marked by hand staff completed it as delivered on this dashboard while
+                      SafeBoda never reported it ended. Not in the cost.
+       not completed  cancelled, failed, or taken back to dispatch. Not in
+                      the cost.
+       still out      booked and not finished yet. Not in the cost.
+     The price is the one SafeBoda quoted at booking (trip `estimate`); the
+     handling fee and the client's total are the trip's `pricing`, recorded
+     by the dispatch app since 28 Nov 2026.
+
+     Reads Shoppers/safeboda/trips by booking time, only when Generate is
+     pressed, and writes nothing. Two scripts: the first only reads trip
+     records and makes figures, tables and sheets (no page, no database), the
+     second is the window. Self-contained: nothing above this block was
+     modified. -->
+<style>
+    #sfrModal .modal-content{max-width:1280px;}
+    .sfr-branch{display:inline-flex;align-items:center;margin-left:10px;padding:2px 9px;border-radius:5px;background:var(--surface-3,#eff2f6);color:var(--text-2,#475569);font-size:11px;font-weight:600;letter-spacing:0;vertical-align:middle;}
+    .sfr-controls{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 12px;margin-bottom:6px;}
+    .sfr-controls label{display:block;font-size:10.5px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--text-3,#64748b);margin-bottom:4px;}
+    .sfr-controls .form-input{width:158px;}
+    .sfr-quick{display:flex;flex-wrap:wrap;gap:6px;}
+    .sfr-quick button{font:inherit;font-size:12px;font-weight:500;padding:7px 11px;border-radius:8px;border:1px solid var(--border-2,#cbd5e1);background:var(--surface,#fff);color:var(--text-2,#475569);cursor:pointer;}
+    .sfr-quick button:hover{background:var(--surface-3,#eff2f6);color:var(--text,#0f2647);}
+    .sfr-quick button.on{border-color:var(--navy-800,#0f2647);color:var(--navy-800,#0f2647);font-weight:600;}
+    .sfr-hint{font-size:12px;color:var(--text-3,#64748b);margin:8px 0 0;line-height:1.5;}
+    .sfr-wait{padding:44px 0;text-align:center;color:var(--text-3,#64748b);font-size:13px;}
+    .sfr-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:18px 0 6px;}
+    .sfr-tile{border:1px solid var(--border,#e3e8ef);border-radius:10px;background:var(--surface,#fff);padding:14px 16px;min-width:0;}
+    .sfr-tile span{display:block;font-size:10.5px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--text-3,#64748b);margin-bottom:6px;}
+    .sfr-tile b{display:block;font-size:23px;font-weight:700;letter-spacing:-.02em;line-height:1.15;color:var(--text,#0f2647);font-variant-numeric:tabular-nums;white-space:nowrap;}
+    .sfr-tile b small{font-size:12px;font-weight:600;color:var(--text-3,#64748b);margin-right:5px;letter-spacing:0;}
+    .sfr-tile em{display:block;font-style:normal;font-size:12px;color:var(--text-3,#64748b);margin-top:5px;line-height:1.4;}
+    .sfr-tile.main{border-color:var(--navy-800,#0f2647);background:var(--navy-800,#0f2647);}
+    .sfr-tile.main span,.sfr-tile.main em{color:rgba(255,255,255,.72);}
+    .sfr-tile.main b{color:#fff;}
+    .sfr-tile.main b small{color:rgba(255,255,255,.72);}
+    .sfr-checks{margin:14px 0 4px;padding:13px 16px;border:1px solid #f1d9a8;border-radius:10px;background:#fffaf0;}
+    .sfr-checks h5{font-size:12.5px;font-weight:700;color:#8a4b08;margin:0 0 6px;}
+    .sfr-checks ul{margin:0;padding-left:18px;}
+    .sfr-checks li{font-size:12.5px;color:#5b4320;line-height:1.55;margin:2px 0;}
+    .sfr-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:18px 0 10px;}
+    .sfr-seg{display:inline-flex;border:1px solid var(--border-2,#cbd5e1);border-radius:8px;overflow:hidden;}
+    .sfr-seg button{font:inherit;font-size:12px;font-weight:500;padding:7px 12px;border:none;border-right:1px solid var(--border-2,#cbd5e1);background:var(--surface,#fff);color:var(--text-2,#475569);cursor:pointer;white-space:nowrap;}
+    .sfr-seg button:last-child{border-right:none;}
+    .sfr-seg button.on{background:var(--navy-800,#0f2647);color:#fff;font-weight:600;}
+    .sfr-bar input[type=search]{flex:1;min-width:200px;max-width:340px;}
+    .sfr-count{margin-left:auto;font-size:12px;color:var(--text-3,#64748b);}
+    #sfrModal .table-container{max-height:56vh !important;}
+    #sfrModal td.n,#sfrModal th.n{text-align:right !important;font-variant-numeric:tabular-nums;white-space:nowrap;}
+    #sfrModal td.t{white-space:nowrap;}
+    #sfrModal #sfrTable td,#sfrModal #sfrTable th{padding:8px 10px !important;}
+    #sfrModal td.who{min-width:140px;}
+    #sfrModal td.res{min-width:270px;}
+    #sfrModal td.off,#sfrModal td span.off{color:var(--text-3,#64748b) !important;}
+    #sfrModal tr.sfr-total td{font-weight:700 !important;color:var(--text,#0f2647) !important;background:var(--surface-2,#f8fafc) !important;border-top:2px solid var(--border-2,#cbd5e1) !important;position:sticky;bottom:0;}
+    .sfr-res{display:inline-block;font-size:11.5px;font-weight:600;line-height:1.35;}
+    .sfr-res.completed{color:#166534;}
+    .sfr-res.byhand{color:#92400e;}
+    .sfr-res.notdone{color:var(--text-3,#64748b);}
+    .sfr-res.open{color:#1e4576;}
+    .sfr-note{display:block;font-size:11.5px;font-weight:500;color:#92400e;line-height:1.4;margin-top:2px;max-width:380px;white-space:normal;}
+</style>
+<script>
+/* SafeBoda reconciliation: the figures. No page and no database in here, so
+   the same code can be run on saved trip records outside the dashboard. */
+(function(root){
+    // The day each branch moved from SafeBoda's test server to the live one.
+    // Trips before it cost nothing and are left out.
+    var LIVE_FROM = { '1': '2026-11-10', '2': '2026-11-13' };
+    // The statuses after which SafeBoda's own trip is over.
+    var OVER = ['TRIP_ENDED', 'TRIP_CANCELLED', 'TRIP_REQUEST_UNMATCHED', 'TRIP_FAILED', 'TRIP_ABORTED'];
+    var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    var WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    var EAT = 3 * 3600000; // both branches keep East Africa Time, all year
+
+    function esc(s){ return String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, function(m){ return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[m]; }); }
+    function num(v){
+        if(typeof v === 'number') return isFinite(v) ? v : null;
+        if(v === null || v === undefined || v === '') return null;
+        var n = parseFloat(String(v).replace(/,/g, ''));
+        return isFinite(n) ? n : null;
+    }
+    function values(o){ return o && typeof o === 'object' ? Object.keys(o).map(function(k){ return o[k]; }) : []; }
+    function pad(n){ return (n < 10 ? '0' : '') + n; }
+    function money(n){ return Math.round(n || 0).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+    function cash(cur, n){ return (cur ? cur + ' ' : '') + money(n); }
+    function plural(n, one, many){ return money(n) + ' ' + (n === 1 ? one : (many || one + 's')); }
+    // '2026-12-23' → '23 Dec 2026', 'Wed 23 Dec 2026', '23 Dec'
+    function dayParts(d){ var p = String(d).split('-'); return { y: +p[0], m: +p[1], d: +p[2] }; }
+    function dayText(d){ var p = dayParts(d); return p.d + ' ' + MONTHS[p.m - 1] + ' ' + p.y; }
+    function dayBrief(d){ var p = dayParts(d); return p.d + ' ' + MONTHS[p.m - 1]; }
+    function dayLong(d){ var p = dayParts(d); return WEEKDAYS[new Date(Date.UTC(p.y, p.m - 1, p.d)).getUTCDay()] + ' ' + dayText(d); }
+    function periodText(from, to){ return from === to ? dayText(from) : dayText(from) + ' to ' + dayText(to); }
+    // A moment the server wrote (UTC, ends in Z) as the shop's clock reads it.
+    function shopClock(iso){
+        var ms = Date.parse(iso);
+        if(!iso || isNaN(ms)) return { day: '', time: '' };
+        var s = new Date(ms + EAT).toISOString();
+        return { day: s.slice(0, 10), time: s.slice(11, 16) };
+    }
+
+    // One trip record as the reconciliation reads it.
+    function row(id, t){
+        var est = (t.estimate && typeof t.estimate === 'object') ? t.estimate : {};
+        var pr = (t.pricing && typeof t.pricing === 'object') ? t.pricing : null;
+        var evs = values(t.events).filter(function(e){ return e && typeof e === 'object'; });
+        var saw = function(s){ return evs.some(function(e){ return e.status === s; }); };
+        var status = String(t.status || ''), outcome = String(t.outcome || '');
+        // The phones write the booking time as the shop's clock reads it, no zone.
+        var booked = String(t.bookedAt || t.createdAt || '');
+        var ended = status === 'TRIP_ENDED' || saw('TRIP_ENDED');
+        var delivered = outcome === 'delivered';
+        var hadRider = !!t.driver || saw('DRIVER_ACCEPTED');
+        var atShop = saw('DRIVER_ARRIVED_AT_PICKUP');
+        var pickedUp = saw('TRIP_STARTED');
+        var price = num(est.amount) || 0;
+        var fee = pr ? num(pr.handlingFee) : null;
+        var total = pr ? num(pr.total) : null;
+        var kind = ended ? 'completed' : delivered ? 'byhand' : (outcome || OVER.indexOf(status) >= 0) ? 'notdone' : 'open';
+        var result, checks = [], flags = [];
+        if(kind === 'completed'){
+            result = 'Completed';
+            if(!delivered){
+                result = 'Completed after staff took it back';
+                flags.push('late');
+                checks.push('Staff had taken the packages back to dispatch, then a SafeBoda rider completed the trip. Expect a charge.');
+            }
+        } else if(kind === 'byhand'){
+            result = hadRider ? 'Marked delivered by staff, trip not ended at SafeBoda' : 'Marked delivered by staff, no SafeBoda rider';
+            flags.push('byhand');
+            checks.push('SafeBoda never reported this trip ended. See whether the statement charges it.');
+        } else if(kind === 'notdone'){
+            if(status === 'TRIP_CANCELLED') result = atShop ? 'Cancelled, rider at the shop' : hadRider ? 'Cancelled, rider on the way' : 'Cancelled, no rider yet';
+            else if(status === 'TRIP_FAILED') result = 'Failed at SafeBoda';
+            else if(status === 'TRIP_ABORTED') result = 'Stopped by SafeBoda';
+            else if(status === 'TRIP_REQUEST_UNMATCHED') result = 'No rider found';
+            else result = hadRider ? 'Taken back by staff, rider was assigned' : 'Taken back by staff, no rider';
+            if(pickedUp){
+                flags.push('pickedup');
+                checks.push('The rider had picked the packages up before the trip stopped. See whether SafeBoda charged.');
+            }
+        } else {
+            result = pickedUp ? 'On the way to the customer' : hadRider ? 'Rider coming to the shop' : 'Finding a rider';
+        }
+        var packages = Array.isArray(t.packageIds) ? t.packageIds.filter(Boolean).map(String) : Object.keys(t.packages || {});
+        var orders = Array.isArray(t.sofdasOrderIds) ? t.sofdasOrderIds.filter(function(o){ return o !== null && o !== undefined && o !== ''; }).map(String)
+                   : (t.send && t.send.orderId ? String(t.send.orderId).split(',').map(function(s){ return s.trim(); }).filter(Boolean) : []);
+        var drv = (t.driver && typeof t.driver === 'object') ? t.driver : {};
+        var end = shopClock(t.endedAt);
+        var counts = delivered; // the client pays for a package that was delivered
+        return {
+            id: String(t.trackingId || id), short: String(t.trackingId || id).slice(0, 8),
+            booked: booked, day: booked.slice(0, 10), time: booked.slice(11, 16),
+            endedDay: end.day, endedTime: end.time,
+            customer: String(t.customerName || ''), packages: packages, orders: orders,
+            km: num(est.distanceInMeters) === null ? null : Math.round(num(est.distanceInMeters) / 100) / 10,
+            currency: String(est.currency || (pr && pr.currency) || ''),
+            price: price,
+            cost: kind === 'completed' ? price : 0,
+            delivered: counts,
+            fee: counts ? fee : null,
+            client: counts ? (total !== null ? total : price) : 0,
+            kind: kind, result: result, flags: flags, checks: checks,
+            rider: String(drv.name || ''), bike: String((drv.vehicle && drv.vehicle.sbNumber) || ''),
+            by: String(t.staff_id || '')
+        };
+    }
+
+    function blank(){ return { booked: 0, completed: 0, cost: 0, delivered: 0, fee: 0, feeKnown: 0, feeMissing: 0, client: 0, byhand: 0, byhandValue: 0, notdone: 0, notdoneValue: 0, open: 0, openValue: 0, checks: 0 }; }
+    function add(s, r){
+        s.booked++;
+        if(r.kind === 'completed'){ s.completed++; s.cost += r.cost; }
+        else if(r.kind === 'byhand'){ s.byhand++; s.byhandValue += r.price; }
+        else if(r.kind === 'notdone'){ s.notdone++; s.notdoneValue += r.price; }
+        else { s.open++; s.openValue += r.price; }
+        if(r.delivered){
+            s.delivered++; s.client += r.client;
+            if(r.fee === null) s.feeMissing++; else { s.feeKnown++; s.fee += r.fee; }
+        }
+        if(r.checks.length) s.checks++;
+        return s;
+    }
+
+    // Everything the window, the sheets and the printed page show.
+    //   o: { branchId, branchName, from, to, madeBy, madeAt, company }
+    function model(trips, o){
+        var bid = String(o.branchId), live = LIVE_FROM[bid] || '';
+        var rows = [], test = 0;
+        Object.keys(trips || {}).forEach(function(id){
+            var t = trips[id];
+            if(!t || typeof t !== 'object') return;
+            if(String(t.branchId === undefined ? 1 : t.branchId) !== bid) return;
+            var r = row(id, t);
+            if(!r.day || r.day < o.from || r.day > o.to) return;
+            if(live && r.day < live){ test++; return; }
+            rows.push(r);
+        });
+        rows.sort(function(a, b){ return a.booked < b.booked ? -1 : a.booked > b.booked ? 1 : (a.id < b.id ? -1 : 1); });
+
+        // A package carried on more than one completed trip: SafeBoda was paid for each.
+        var seen = {}, twice = 0;
+        rows.forEach(function(r){ if(r.kind === 'completed') r.packages.forEach(function(p){ (seen[p] = seen[p] || []).push(r); }); });
+        Object.keys(seen).sort().forEach(function(p){
+            var l = seen[p];
+            if(l.length < 2) return;
+            twice++;
+            l.forEach(function(r){
+                var others = l.filter(function(x){ return x !== r; }).map(function(x){ return x.short + ' (' + dayBrief(x.day) + ', ' + x.time + ')'; });
+                if(r.flags.indexOf('repeat') < 0) r.flags.push('repeat');
+                r.checks.push('Package ' + p + ' was also carried on completed trip ' + others.join(' and ') + '. Both trips are in the cost.');
+            });
+        });
+
+        var sum = blank(), byDay = {}, flags = { repeat: 0, byhand: 0, late: 0, pickedup: 0 }, flagValue = { repeat: 0, byhand: 0, late: 0, pickedup: 0 };
+        rows.forEach(function(r){
+            add(sum, r);
+            add(byDay[r.day] = byDay[r.day] || blank(), r);
+            r.flags.forEach(function(f){ flags[f]++; flagValue[f] += r.price; });
+        });
+        var days = Object.keys(byDay).sort().map(function(d){ var s = byDay[d]; s.day = d; return s; });
+        var currency = '';
+        rows.some(function(r){ currency = r.currency; return !!currency; });
+        if(!currency) currency = bid === '2' ? 'KES' : 'UGX';
+
+        var notes = [];
+        if(flags.repeat) notes.push(plural(twice, 'package was', 'packages were') + ' carried on more than one completed trip (' + plural(flags.repeat, 'trip') + ', ' + cash(currency, flagValue.repeat) + ' together). Every one of those trips is in the SafeBoda cost.');
+        if(flags.byhand) notes.push(plural(flags.byhand, 'trip was', 'trips were') + ' marked delivered by staff on this dashboard while SafeBoda never reported ' + (flags.byhand === 1 ? 'it' : 'them') + ' ended (quoted ' + cash(currency, flagValue.byhand) + '). Not in the SafeBoda cost: see whether the statement charges ' + (flags.byhand === 1 ? 'it' : 'them') + '.');
+        if(flags.late) notes.push(plural(flags.late, 'trip was', 'trips were') + ' completed by a SafeBoda rider after staff had taken the packages back to dispatch (' + cash(currency, flagValue.late) + '). In the SafeBoda cost.');
+        if(flags.pickedup) notes.push(plural(flags.pickedup, 'trip', 'trips') + ' stopped after the rider had picked the packages up (quoted ' + cash(currency, flagValue.pickedup) + '). Not in the SafeBoda cost: see whether SafeBoda charged.');
+
+        return {
+            branchId: bid, branchName: String(o.branchName || ('Branch ' + bid)), company: String(o.company || 'Your Personal Shopper'),
+            from: o.from, to: o.to, currency: currency,
+            madeAt: o.madeAt || '', madeBy: String(o.madeBy || ''),
+            rows: rows, sum: sum, days: days, notes: notes, flags: flags, twice: twice, testLeftOut: test
+        };
+    }
+
+    // ── Words under the figures ──────────────────────────────────────────
+    function feeLine(m){
+        var s = m.sum;
+        if(!s.delivered) return 'No deliveries in these dates';
+        if(!s.feeMissing) return 'On ' + plural(s.delivered, 'delivery', 'deliveries');
+        if(!s.feeKnown) return 'Not recorded for these deliveries';
+        return 'Recorded on ' + money(s.feeKnown) + ' of ' + plural(s.delivered, 'delivery', 'deliveries');
+    }
+    function bookedLine(m){
+        var s = m.sum, parts = [money(s.completed) + ' completed', money(s.notdone) + ' not completed'];
+        if(s.byhand) parts.push(money(s.byhand) + ' marked delivered by staff');
+        if(s.open) parts.push(money(s.open) + ' still out');
+        return parts.join(', ');
+    }
+    function tiles(m){
+        var s = m.sum, c = m.currency;
+        return [
+            { main: true, label: 'SafeBoda cost', value: money(s.cost), unit: c, sub: plural(s.completed, 'completed trip') + ', at the price quoted on booking' },
+            { label: 'Handling fees', value: money(s.fee), unit: c, sub: feeLine(m) },
+            { label: 'Clients pay', value: money(s.client), unit: c, sub: 'SafeBoda price plus handling fee, ' + plural(s.delivered, 'delivery', 'deliveries') },
+            { label: 'Trips booked', value: money(s.booked), unit: '', sub: bookedLine(m) },
+            { label: 'Not completed', value: money(s.notdone), unit: '', sub: s.notdone ? 'Quoted ' + cash(c, s.notdoneValue) + ', not in the cost' : 'Every trip went through' }
+        ];
+    }
+    function how(m){
+        var l = [
+            'SafeBoda cost adds the price SafeBoda quoted at booking for every trip SafeBoda reported ended. A trip that was cancelled, failed or taken back is listed with its quote in brackets and is not added.',
+            'Clients pay is the SafeBoda price plus the handling fee, as the dispatch app showed it to staff at booking, for every trip whose packages were delivered. The trip records hold no receipts: whether a client has paid is in Sofdas.'
+        ];
+        if(m.sum.feeMissing) l.push('The handling fee is not on record for ' + plural(m.sum.feeMissing, 'delivery', 'deliveries') + ' (the dispatch app records it since 28 Nov 2026, and only when Sofdas answered before the booking was sent). For those, Clients pay counts the SafeBoda price alone.');
+        if(m.testLeftOut) l.push(plural(m.testLeftOut, 'trip') + ' booked on SafeBoda\'s test server in these dates ' + (m.testLeftOut === 1 ? 'is' : 'are') + ' left out: no money moved.');
+        l.push('A trip is listed under the day it was booked. Times are East Africa Time.');
+        return l;
+    }
+
+    // ── Sheets (Excel) ───────────────────────────────────────────────────
+    function sheets(m){
+        var s = m.sum, c = m.currency;
+        var summary = [
+            ['SafeBoda reconciliation'],
+            ['Company', m.company], ['Branch', m.branchName], ['Booked from', m.from], ['Booked to', m.to], ['Currency', c],
+            ['Made on', m.madeAt], ['Made by', m.madeBy],
+            [],
+            ['Trips booked', s.booked],
+            ['Completed by SafeBoda', s.completed],
+            ['SafeBoda cost (completed trips)', s.cost],
+            ['Deliveries', s.delivered],
+            ['Handling fees recorded', s.fee],
+            ['Deliveries with no handling fee on record', s.feeMissing],
+            ['Clients pay', s.client],
+            ['Not completed', s.notdone],
+            ['Not completed, quoted (not in the cost)', s.notdoneValue],
+            ['Marked delivered by staff, trip not ended at SafeBoda', s.byhand],
+            ['Marked delivered by staff, quoted (not in the cost)', s.byhandValue],
+            ['Still out', s.open],
+            ['Trips to check', s.checks],
+            []
+        ];
+        if(m.notes.length){ summary.push(['To check against SafeBoda\'s statement']); m.notes.forEach(function(n){ summary.push([n]); }); summary.push([]); }
+        summary.push(['How the figures are read']);
+        how(m).forEach(function(n){ summary.push([n]); });
+        var days = m.days.map(function(d){
+            return { 'Date': d.day, 'Trips booked': d.booked, 'Completed': d.completed, 'SafeBoda cost': d.cost, 'Handling fees': d.feeKnown ? d.fee : '', 'Clients pay': d.client,
+                     'Not completed': d.notdone, 'Marked delivered by staff': d.byhand, 'Still out': d.open, 'To check': d.checks };
+        });
+        var trips = m.rows.map(function(r){
+            return { 'Date': r.day, 'Time': r.time, 'Trip ID': r.id, 'Customer': r.customer, 'Packages': r.packages.join(', '), 'Order': r.orders.join(', '),
+                     'Distance (km)': r.km === null ? '' : r.km, 'SafeBoda price (quoted)': r.price, 'SafeBoda cost (completed trips)': r.cost,
+                     'Handling fee': r.fee === null ? '' : r.fee, 'Client pays': r.client, 'Result': r.result, 'To check': r.checks.join(' '),
+                     'Rider': r.rider, 'Bike': r.bike, 'Booked by': r.by, 'Ended': r.endedDay ? r.endedDay + ' ' + r.endedTime : '' };
+        });
+        return { summary: summary, days: days, trips: trips };
+    }
+
+    // ── The printed page ─────────────────────────────────────────────────
+    function css(){
+        return '@page{size:A4 landscape;margin:11mm 11mm 12mm;}' +
+        '*{box-sizing:border-box;}' +
+        'html,body{margin:0;padding:0;}' +
+        'body{font-family:var(--sfr-font,"Segoe UI",Roboto,Helvetica,Arial,sans-serif);color:#0f2647;font-size:10px;line-height:1.45;background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact;}' +
+        '.sfr-doc{padding:0;}' +
+        '.sfr-part{break-before:page;}' +
+        '.sfr-top{display:flex;justify-content:space-between;align-items:flex-end;gap:24px;border-bottom:2px solid #0f2647;padding-bottom:9px;margin-bottom:14px;}' +
+        '.sfr-eyebrow{font-size:9.5px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:#c4460f;}' +
+        '.sfr-top h1{font-family:var(--sfr-title,inherit);font-size:23px;line-height:1.15;margin:3px 0 3px;font-weight:700;letter-spacing:-.01em;}' +
+        '.sfr-period{font-size:11.5px;color:#475569;}' +
+        '.sfr-made{text-align:right;font-size:9.5px;color:#64748b;line-height:1.5;white-space:nowrap;}' +
+        'h2{font-size:12.5px;font-weight:700;margin:16px 0 6px;break-after:avoid;letter-spacing:-.005em;}' +
+        'h2 small{font-weight:500;color:#64748b;font-size:10px;margin-left:6px;}' +
+        '.sfr-tiles{display:grid;grid-template-columns:1.25fr 1fr 1fr 1fr 1fr;gap:8px;}' +
+        '.sfr-tile{border:1px solid #cbd5e1;border-radius:6px;padding:9px 11px;break-inside:avoid;}' +
+        '.sfr-tile span{display:block;font-size:8.5px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:#64748b;margin-bottom:3px;}' +
+        '.sfr-tile b{display:block;font-size:18px;font-weight:700;line-height:1.15;font-variant-numeric:tabular-nums;white-space:nowrap;}' +
+        '.sfr-tile b small{font-size:10px;font-weight:600;color:#64748b;margin-right:4px;}' +
+        '.sfr-tile em{display:block;font-style:normal;font-size:9px;color:#64748b;margin-top:3px;line-height:1.35;}' +
+        '.sfr-tile.main{background:#0f2647;border-color:#0f2647;}' +
+        '.sfr-tile.main span,.sfr-tile.main em,.sfr-tile.main b small{color:#c5d0de;}' +
+        '.sfr-tile.main b{color:#fff;}' +
+        '.sfr-checks{margin-top:10px;border:1px solid #e8c88a;background:#fffaf0;border-radius:6px;padding:8px 12px;break-inside:avoid;}' +
+        '.sfr-checks b{display:block;font-size:10.5px;color:#8a4b08;margin-bottom:2px;}' +
+        '.sfr-checks ul,.sfr-how ul{margin:0;padding-left:15px;}' +
+        '.sfr-checks li{color:#5b4320;margin:1px 0;}' +
+        '.sfr-how{margin-top:10px;color:#475569;font-size:9.5px;break-inside:avoid;}' +
+        '.sfr-how b{display:block;color:#0f2647;font-size:10.5px;margin-bottom:2px;}' +
+        '.sfr-how li{margin:1px 0;}' +
+        'table{width:100%;border-collapse:collapse;font-size:9px;}' +
+        'thead{display:table-header-group;}' +
+        'th{text-align:left;font-size:8px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#fff;background:#0f2647;padding:5px 6px;white-space:nowrap;}' +
+        'td{padding:3.5px 6px;border-bottom:1px solid #e3e8ef;vertical-align:top;}' +
+        'tr{break-inside:avoid;}' +
+        '.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;}' +
+        'th.n{text-align:right;}' +
+        '.t{white-space:nowrap;}' +
+        '.mono{font-family:Consolas,"Courier New",monospace;font-size:8.5px;white-space:nowrap;}' +
+        '.off{color:#64748b;}' +
+        'tr.day td{background:#eef2f7;font-weight:700;border-bottom:1px solid #cbd5e1;border-top:1px solid #cbd5e1;padding:4.5px 6px;break-after:avoid;}' +
+        'tr.day td span{font-weight:500;color:#475569;margin-left:10px;}' +
+        'tr.total td{font-weight:700;border-top:1.5px solid #0f2647;border-bottom:none;background:#f8fafc;}' +
+        '.res-completed{color:#166534;font-weight:600;}' +
+        '.res-byhand{color:#92400e;font-weight:600;}' +
+        '.res-notdone{color:#64748b;}' +
+        '.res-open{color:#1e4576;font-weight:600;}' +
+        '.why{display:block;color:#92400e;font-size:8.5px;line-height:1.35;}' +
+        '.sfr-bar{position:sticky;top:0;background:#0f2647;padding:9px 14px;display:flex;gap:8px;margin-bottom:14px;}' +
+        '.sfr-bar button{font:inherit;font-size:12px;font-weight:600;color:#fff;background:#e5591f;border:none;border-radius:6px;padding:8px 14px;cursor:pointer;}' +
+        '.sfr-bar button.plain{background:#475569;}' +
+        '@media screen{body{background:#eff2f6;}.sfr-doc{max-width:1120px;margin:0 auto 30px;background:#fff;padding:22px 26px;border:1px solid #e3e8ef;}}' +
+        '@media print{.sfr-bar{display:none !important;}}';
+    }
+    function tilesHtml(m){
+        return '<div class="sfr-tiles">' + tiles(m).map(function(t){
+            return '<div class="sfr-tile' + (t.main ? ' main' : '') + '"><span>' + esc(t.label) + '</span><b>' + (t.unit ? '<small>' + esc(t.unit) + '</small>' : '') + esc(t.value) + '</b><em>' + esc(t.sub) + '</em></div>';
+        }).join('') + '</div>';
+    }
+    function notesHtml(m){
+        if(!m.notes.length) return '';
+        return '<div class="sfr-checks"><b>To check against SafeBoda\'s statement</b><ul>' + m.notes.map(function(n){ return '<li>' + esc(n) + '</li>'; }).join('') + '</ul></div>';
+    }
+    function howHtml(m){
+        return '<div class="sfr-how"><b>How the figures are read</b><ul>' + how(m).map(function(n){ return '<li>' + esc(n) + '</li>'; }).join('') + '</ul></div>';
+    }
+    function priceCell(r){ return r.kind === 'completed' ? money(r.price) : '<span class="off">(' + money(r.price) + ')</span>'; }
+    function feeCell(r){ return !r.delivered ? '' : r.fee === null ? '<span class="off">not recorded</span>' : money(r.fee); }
+    function clientCell(r){ return r.delivered ? money(r.client) : ''; }
+    // Fees of a day or of a total: nothing on record is not the same as a fee of 0.
+    function feeSum(s){ return s.feeKnown ? money(s.fee) : s.delivered ? '<span class="off">not recorded</span>' : ''; }
+    function daysHtml(m){
+        var s = m.sum;
+        return '<table><thead><tr><th>Day</th><th class="n">Booked</th><th class="n">Completed</th><th class="n">SafeBoda cost</th><th class="n">Handling fees</th><th class="n">Clients pay</th><th class="n">Not completed</th><th class="n">Marked by staff</th><th class="n">To check</th></tr></thead><tbody>' +
+            m.days.map(function(d){
+                return '<tr><td class="t">' + esc(dayLong(d.day)) + '</td><td class="n">' + money(d.booked) + '</td><td class="n">' + money(d.completed) + '</td><td class="n">' + money(d.cost) + '</td><td class="n">' + feeSum(d) + '</td><td class="n">' + money(d.client) + '</td><td class="n">' + (d.notdone || '') + '</td><td class="n">' + (d.byhand || '') + '</td><td class="n">' + (d.checks || '') + '</td></tr>';
+            }).join('') +
+            '<tr class="total"><td>' + esc(plural(m.days.length, 'day')) + ' with trips, ' + esc(m.currency) + '</td><td class="n">' + money(s.booked) + '</td><td class="n">' + money(s.completed) + '</td><td class="n">' + money(s.cost) + '</td><td class="n">' + feeSum(s) + '</td><td class="n">' + money(s.client) + '</td><td class="n">' + (s.notdone || '') + '</td><td class="n">' + (s.byhand || '') + '</td><td class="n">' + (s.checks || '') + '</td></tr>' +
+            '</tbody></table>';
+    }
+    var TRIP_HEAD = '<thead><tr><th>Time</th><th>Trip</th><th>Customer</th><th>Package</th><th>Order</th><th class="n">Km</th><th class="n">SafeBoda price</th><th class="n">Handling fee</th><th class="n">Client pays</th><th>Result</th></tr></thead>';
+    function tripRow(r, withDay){
+        return '<tr><td class="t">' + (withDay ? esc(dayBrief(r.day)) + ', ' : '') + esc(r.time) + '</td><td class="mono">' + esc(r.short) + '</td><td>' + esc(r.customer) + '</td><td class="mono">' + esc(r.packages.join(', ')) + '</td><td class="t">' + esc(r.orders.join(', ')) + '</td>' +
+            '<td class="n">' + (r.km === null ? '' : r.km.toFixed(1)) + '</td><td class="n">' + priceCell(r) + '</td><td class="n">' + feeCell(r) + '</td><td class="n">' + clientCell(r) + '</td>' +
+            '<td><span class="res-' + r.kind + '">' + esc(r.result) + '</span>' + r.checks.map(function(c){ return '<span class="why">' + esc(c) + '</span>'; }).join('') + '</td></tr>';
+    }
+    function checksHtml(m){
+        var l = m.rows.filter(function(r){ return r.checks.length; });
+        if(!l.length) return '';
+        return '<table>' + TRIP_HEAD.replace('<th>Time</th>', '<th>Booked</th>') + '<tbody>' + l.map(function(r){ return tripRow(r, true); }).join('') + '</tbody></table>';
+    }
+    function tripsHtml(m){
+        var out = '<table>' + TRIP_HEAD + '<tbody>', day = '';
+        var by = {};
+        m.days.forEach(function(d){ by[d.day] = d; });
+        m.rows.forEach(function(r){
+            if(r.day !== day){
+                day = r.day;
+                var d = by[day];
+                out += '<tr class="day"><td colspan="10">' + esc(dayLong(day)) + '<span>' + plural(d.booked, 'trip') + ' booked, ' + money(d.completed) + ' completed, SafeBoda cost ' + esc(cash(m.currency, d.cost)) + ', clients pay ' + esc(cash(m.currency, d.client)) + '</span></td></tr>';
+            }
+            out += tripRow(r, false);
+        });
+        var s = m.sum;
+        out += '<tr class="total"><td colspan="6">' + esc(plural(s.booked, 'trip') + ' booked, ' + money(s.completed) + ' completed') + '</td><td class="n">' + money(s.cost) + '</td><td class="n">' + money(s.fee) + '</td><td class="n">' + money(s.client) + '</td><td></td></tr>';
+        return out + '</tbody></table>';
+    }
+    function headHtml(m){
+        return '<div class="sfr-top"><div><div class="sfr-eyebrow">' + esc(m.company) + ' · ' + esc(m.branchName) + '</div><h1>SafeBoda reconciliation</h1>' +
+            '<div class="sfr-period">Trips booked ' + esc(periodText(m.from, m.to)) + ' · amounts in ' + esc(m.currency) + '</div></div>' +
+            '<div class="sfr-made">' + (m.madeAt ? 'Made ' + esc(m.madeAt) : '') + (m.madeBy ? '<br>by ' + esc(m.madeBy) : '') + '</div></div>';
+    }
+    // One branch, whole: figures, what to check, by day, every trip.
+    function bodyHtml(m){
+        var checks = checksHtml(m);
+        return headHtml(m) + tilesHtml(m) + notesHtml(m) + howHtml(m) +
+            (m.rows.length ? '<h2>By day</h2>' + daysHtml(m) : '<h2>No SafeBoda trips were booked in these dates.</h2>') +
+            (checks ? '<h2>Trips to check<small>' + plural(m.sum.checks, 'trip') + '</small></h2>' + checks : '') +
+            (m.rows.length ? '<h2>Every trip<small>prices in brackets are quotes for trips SafeBoda did not complete, not added to the cost</small></h2>' + tripsHtml(m) : '');
+    }
+    function printPage(m){
+        return '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>SafeBoda reconciliation, ' + esc(m.branchName) + ', ' + esc(m.from) + ' to ' + esc(m.to) + '</title><style>' + css() + '</style></head><body>' +
+            '<div class="sfr-bar"><button onclick="window.print()">Print / Save as PDF</button><button class="plain" onclick="window.close()">Close</button></div>' +
+            '<div class="sfr-doc">' + bodyHtml(m) + '</div></body></html>';
+    }
+
+    root.SFR = {
+        LIVE_FROM: LIVE_FROM, model: model, row: row, tiles: tiles, how: how, sheets: sheets,
+        css: css, headHtml: headHtml, tilesHtml: tilesHtml, notesHtml: notesHtml, howHtml: howHtml, daysHtml: daysHtml, checksHtml: checksHtml, tripsHtml: tripsHtml, bodyHtml: bodyHtml, printPage: printPage,
+        money: money, cash: cash, plural: plural, dayText: dayText, dayLong: dayLong, dayBrief: dayBrief, periodText: periodText, esc: esc,
+        priceCell: priceCell, feeCell: feeCell, clientCell: clientCell, feeSum: feeSum
+    };
+})(typeof window !== 'undefined' ? window : this);
+</script>
+<script>
+/* SafeBoda reconciliation: the window. */
+(function(){
+    var R = window.SFR;
+    var TRIPS = 'Shoppers/safeboda/trips';
+    var S = { model: null, view: 'trips', show: 'all', q: '', asked: 0, range: 'month' };
+
+    function esc(s){ return R.esc(s); }
+    function $(id){ return document.getElementById(id); }
+    function signedIn(){ try{ return typeof currentUser !== 'undefined' && !!currentUser && typeof currentBranchId !== 'undefined' && !!currentBranchId; }catch(e){ return false; } }
+    function say(msg, type){ try{ toast(msg, type || 'info'); }catch(e){} }
+    function pad(n){ return (n < 10 ? '0' : '') + n; }
+    function ymd(d){ return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+    function nameOfBranch(bid){ try{ return branchName(bid); }catch(e){ return 'Branch ' + bid; } }
+    function who(){ try{ return String((typeof currentUserName !== 'undefined' && currentUserName) || currentUser || ''); }catch(e){ return ''; } }
+    function nowText(){ var d = new Date(); return R.dayText(ymd(d)) + ', ' + pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+
+    function span(kind){
+        var d = new Date(), a = new Date(d), b = new Date(d);
+        if(kind === 'yesterday'){ a.setDate(d.getDate() - 1); b = new Date(a); }
+        else if(kind === 'week'){ a.setDate(d.getDate() - ((d.getDay() + 6) % 7)); }
+        else if(kind === 'month'){ a = new Date(d.getFullYear(), d.getMonth(), 1); }
+        else if(kind === 'lastmonth'){ a = new Date(d.getFullYear(), d.getMonth() - 1, 1); b = new Date(d.getFullYear(), d.getMonth(), 0); }
+        return [ymd(a), ymd(b)];
+    }
+
+    // ── The card on Statements and reports ───────────────────────────────
+    function card(){
+        if($('sfrCard')) return true;
+        var host = document.querySelector('#statements .statement-options');
+        if(!host) return false;
+        var c = document.createElement('div');
+        c.className = 'statement-card';
+        c.id = 'sfrCard';
+        c.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14l2 2 4-4"/><path d="M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2z"/><path d="M9 8h6"/></svg>' +
+            '<h4>SafeBoda reconciliation</h4><p>SafeBoda trips between two dates and what they cost</p>';
+        c.addEventListener('click', open);
+        host.appendChild(c);
+        return true;
+    }
+
+    // ── The window ───────────────────────────────────────────────────────
+    function windowEl(){
+        var m = $('sfrModal');
+        if(m) return m;
+        m = document.createElement('div');
+        m.id = 'sfrModal';
+        m.className = 'modal';
+        m.innerHTML =
+            '<div class="modal-content">' +
+              '<div class="modal-header"><h2 class="modal-title">SafeBoda reconciliation<span class="sfr-branch" id="sfrBranch"></span></h2>' +
+                '<div class="modal-actions">' +
+                  '<button type="button" class="action-btn report-btn" id="sfrExcel">Export to Excel</button>' +
+                  '<button type="button" class="action-btn report-btn" id="sfrPrint">Print / Save as PDF</button>' +
+                  '<button class="close-btn" id="sfrClose" aria-label="Close"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>' +
+                '</div></div>' +
+              '<div class="sfr-controls">' +
+                '<div><label for="sfrFrom">Booked from</label><input type="date" class="form-input" id="sfrFrom"></div>' +
+                '<div><label for="sfrTo">To</label><input type="date" class="form-input" id="sfrTo"></div>' +
+                '<div class="sfr-quick" id="sfrQuick">' +
+                  '<button type="button" data-range="today">Today</button><button type="button" data-range="yesterday">Yesterday</button><button type="button" data-range="week">This week</button>' +
+                  '<button type="button" data-range="month">This month</button><button type="button" data-range="lastmonth">Last month</button></div>' +
+                '<button type="button" class="btn-primary" id="sfrGo">Generate</button>' +
+              '</div>' +
+              '<div id="sfrOut"></div>' +
+            '</div>';
+        document.body.appendChild(m);
+        function close(){ m.style.display = 'none'; }
+        $('sfrClose').addEventListener('click', close);
+        m.addEventListener('click', function(e){ if(e.target === m) close(); });
+        $('sfrGo').addEventListener('click', load);
+        $('sfrExcel').addEventListener('click', excel);
+        $('sfrPrint').addEventListener('click', print);
+        $('sfrQuick').addEventListener('click', function(e){
+            var b = e.target && e.target.closest ? e.target.closest('[data-range]') : null;
+            if(!b) return;
+            setRange(b.getAttribute('data-range'));
+            load();
+        });
+        ['sfrFrom', 'sfrTo'].forEach(function(id){
+            $(id).addEventListener('change', function(){ S.range = ''; markRange(); });
+            $(id).addEventListener('keydown', function(e){ if(e.key === 'Enter') load(); });
+        });
+        // The result is redrawn whole, so its controls are listened to here, once.
+        $('sfrOut').addEventListener('click', function(e){
+            var b = e.target && e.target.closest ? e.target.closest('[data-sfr-view],[data-sfr-show]') : null;
+            if(!b) return;
+            if(b.hasAttribute('data-sfr-view')) S.view = b.getAttribute('data-sfr-view');
+            else S.show = b.getAttribute('data-sfr-show');
+            paint();
+        });
+        $('sfrOut').addEventListener('input', function(e){
+            if(!e.target || e.target.id !== 'sfrSearch') return;
+            S.q = e.target.value;
+            table();
+        });
+        return m;
+    }
+    function markRange(){
+        Array.prototype.forEach.call(document.querySelectorAll('#sfrQuick button'), function(b){ b.classList.toggle('on', b.getAttribute('data-range') === S.range); });
+    }
+    function setRange(kind){
+        var r = span(kind);
+        $('sfrFrom').value = r[0];
+        $('sfrTo').value = r[1];
+        S.range = kind;
+        markRange();
+    }
+    function buttons(){
+        var on = !!(S.model && S.model.rows.length);
+        ['sfrExcel', 'sfrPrint'].forEach(function(id){ var b = $(id); if(b) b.style.setProperty('display', on ? 'inline-flex' : 'none', 'important'); });
+    }
+    function open(){
+        if(!signedIn()){ say('Sign in first.', 'warning'); return; }
+        var m = windowEl(), bid = String(currentBranchId);
+        $('sfrBranch').textContent = nameOfBranch(bid);
+        // Another branch, or a first opening: start clean on this month.
+        if(!S.model || S.model.branchId !== bid){
+            S.model = null; S.view = 'trips'; S.show = 'all'; S.q = '';
+            if(!$('sfrFrom').value || !$('sfrTo').value) setRange('month');
+            $('sfrOut').innerHTML = '<p class="sfr-hint">Choose the dates and press Generate. Trips are listed under the day they were booked.</p>';
+        }
+        buttons();
+        m.style.display = 'block';
+    }
+
+    // ── Reading the trips ────────────────────────────────────────────────
+    function load(){
+        if(!signedIn()) return;
+        var from = $('sfrFrom').value, to = $('sfrTo').value;
+        if(!from || !to){ say('Choose both dates.', 'warning'); return; }
+        if(from > to){ var x = from; from = to; to = x; $('sfrFrom').value = from; $('sfrTo').value = to; }
+        var bid = String(currentBranchId), asked = ++S.asked;
+        S.model = null; S.q = ''; S.show = 'all';
+        buttons();
+        $('sfrBranch').textContent = nameOfBranch(bid);
+        $('sfrOut').innerHTML = '<div class="sfr-wait"><div class="loading-spinner"></div>Reading the SafeBoda trips…</div>';
+        // Booking times are text that sorts by date ("2026-12-23T14:05:11.2"), so the
+        // days asked for are a range of it.
+        firebase.database().ref(TRIPS).orderByChild('bookedAt').startAt(from).endAt(to + 'T99').once('value').then(function(snap){
+            if(asked !== S.asked) return;
+            S.model = R.model(snap.val() || {}, { branchId: bid, branchName: nameOfBranch(bid), from: from, to: to, madeBy: who(), madeAt: nowText() });
+            buttons();
+            paint();
+        }).catch(function(e){
+            if(asked !== S.asked) return;
+            $('sfrOut').innerHTML = '<p class="sfr-hint">The SafeBoda trips could not be read: ' + esc(e && e.message ? e.message : e) + '. Check the connection and press Generate again.</p>';
+        });
+    }
+
+    // ── Drawing ──────────────────────────────────────────────────────────
+    function paint(){
+        var m = S.model, out = $('sfrOut');
+        if(!m || !out) return;
+        if(!m.rows.length){
+            out.innerHTML = '<p class="sfr-hint">No SafeBoda trips were booked for ' + esc(m.branchName) + ' from ' + esc(R.periodText(m.from, m.to)) + '.' +
+                (m.testLeftOut ? ' ' + esc(R.plural(m.testLeftOut, 'trip')) + ' on SafeBoda\'s test server ' + (m.testLeftOut === 1 ? 'is' : 'are') + ' left out.' : '') + '</p>';
+            return;
+        }
+        var seg = function(attr, cur, list){
+            return '<div class="sfr-seg">' + list.map(function(o){ return '<button type="button" ' + attr + '="' + o[0] + '"' + (cur === o[0] ? ' class="on"' : '') + '>' + esc(o[1]) + '</button>'; }).join('') + '</div>';
+        };
+        var s = m.sum;
+        var shows = [['all', 'All ' + R.money(s.booked)], ['completed', 'Completed ' + R.money(s.completed)], ['notdone', 'Not completed ' + R.money(s.notdone + s.byhand + s.open)]];
+        if(s.checks) shows.push(['check', 'To check ' + R.money(s.checks)]);
+        out.innerHTML =
+            '<p class="sfr-hint">Trips booked ' + esc(R.periodText(m.from, m.to)) + ' for ' + esc(m.branchName) + ', amounts in ' + esc(m.currency) + '.</p>' +
+            '<div class="sfr-tiles">' + R.tiles(m).map(function(t){
+                return '<div class="sfr-tile' + (t.main ? ' main' : '') + '"><span>' + esc(t.label) + '</span><b>' + (t.unit ? '<small>' + esc(t.unit) + '</small>' : '') + esc(t.value) + '</b><em>' + esc(t.sub) + '</em></div>';
+            }).join('') + '</div>' +
+            (m.notes.length ? '<div class="sfr-checks"><h5>To check against SafeBoda\'s statement</h5><ul>' + m.notes.map(function(n){ return '<li>' + esc(n) + '</li>'; }).join('') + '</ul></div>' : '') +
+            '<div class="sfr-bar">' + seg('data-sfr-view', S.view, [['trips', 'Trips'], ['days', 'By day']]) +
+                (S.view === 'trips' ? seg('data-sfr-show', S.show, shows) + '<input type="search" class="form-input" id="sfrSearch" placeholder="Search package, customer, order or trip" value="' + esc(S.q) + '">' : '') +
+                '<span class="sfr-count" id="sfrCount"></span></div>' +
+            '<div class="table-container"><table id="sfrTable"></table></div>' +
+            '<p class="sfr-hint">' + R.how(m).map(esc).join(' ') + '</p>';
+        table();
+    }
+    function shown(){
+        var m = S.model, q = S.q.trim().toLowerCase();
+        return m.rows.filter(function(r){
+            if(S.show === 'completed' && r.kind !== 'completed') return false;
+            if(S.show === 'notdone' && r.kind === 'completed') return false;
+            if(S.show === 'check' && !r.checks.length) return false;
+            if(!q) return true;
+            return (r.id + ' ' + r.customer + ' ' + r.packages.join(' ') + ' ' + r.orders.join(' ') + ' ' + r.by + ' ' + r.rider).toLowerCase().indexOf(q) >= 0;
+        });
+    }
+    function table(){
+        var m = S.model, el = $('sfrTable'), count = $('sfrCount');
+        if(!m || !el) return;
+        if(S.view === 'days'){
+            el.innerHTML = R.daysHtml(m).replace(/^<table>|<\/table>$/g, '').replace('class="total"', 'class="sfr-total"');
+            if(count) count.textContent = R.plural(m.days.length, 'day') + ' with trips';
+            return;
+        }
+        var list = shown(), cost = 0, fee = 0, client = 0, done = 0;
+        list.forEach(function(r){ cost += r.cost; fee += r.fee || 0; client += r.client; if(r.kind === 'completed') done++; });
+        el.innerHTML =
+            '<thead><tr><th>Booked</th><th>Trip</th><th>Customer</th><th>Package</th><th>Order</th><th class="n">Km</th><th class="n">SafeBoda price</th><th class="n">Handling fee</th><th class="n">Client pays</th><th>Result</th><th>Booked by</th></tr></thead><tbody>' +
+            list.map(function(r){
+                return '<tr><td class="t">' + esc(R.dayBrief(r.day)) + ', ' + esc(r.time) + '</td><td class="mono" title="' + esc(r.id) + '">' + esc(r.short) + '</td><td class="who">' + esc(r.customer) + '</td><td class="mono">' + esc(r.packages.join(', ')) + '</td><td class="t">' + esc(r.orders.join(', ')) + '</td>' +
+                    '<td class="n">' + (r.km === null ? '' : r.km.toFixed(1)) + '</td><td class="n' + (r.kind === 'completed' ? '' : ' off') + '">' + (r.kind === 'completed' ? R.money(r.price) : '(' + R.money(r.price) + ')') + '</td>' +
+                    '<td class="n' + (r.delivered && r.fee === null ? ' off' : '') + '">' + (!r.delivered ? '' : r.fee === null ? 'not recorded' : R.money(r.fee)) + '</td><td class="n">' + (r.delivered ? R.money(r.client) : '') + '</td>' +
+                    '<td class="res"><span class="sfr-res ' + r.kind + '">' + esc(r.result) + '</span>' + r.checks.map(function(c){ return '<span class="sfr-note">' + esc(c) + '</span>'; }).join('') + '</td><td class="t">' + esc(r.by) + '</td></tr>';
+            }).join('') +
+            (list.length ? '<tr class="sfr-total"><td colspan="6">' + esc(R.plural(list.length, 'trip') + ' shown, ' + R.money(done) + ' completed, ' + m.currency) + '</td><td class="n">' + R.money(cost) + '</td><td class="n">' + R.money(fee) + '</td><td class="n">' + R.money(client) + '</td><td colspan="2"></td></tr>'
+                         : '<tr><td colspan="11" style="text-align:center;padding:28px !important;">No trip matches.</td></tr>') +
+            '</tbody>';
+        if(count) count.textContent = list.length === m.rows.length ? R.plural(list.length, 'trip') : R.money(list.length) + ' of ' + R.plural(m.rows.length, 'trip');
+    }
+
+    // ── Excel and print ──────────────────────────────────────────────────
+    function excel(){
+        var m = S.model;
+        if(!m || !m.rows.length) return;
+        if(typeof XLSX === 'undefined'){ say('The Excel tool has not loaded. Check the connection and reload the page.', 'error'); return; }
+        var sh = R.sheets(m), wb = XLSX.utils.book_new();
+        var a = XLSX.utils.aoa_to_sheet(sh.summary); a['!cols'] = [{ wch: 52 }, { wch: 22 }];
+        var d = XLSX.utils.json_to_sheet(sh.days); d['!cols'] = [{ wch: 12 }, { wch: 12 }, { wch: 11 }, { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 24 }, { wch: 9 }, { wch: 9 }];
+        var t = XLSX.utils.json_to_sheet(sh.trips); t['!cols'] = [{ wch: 11 }, { wch: 7 }, { wch: 38 }, { wch: 26 }, { wch: 20 }, { wch: 12 }, { wch: 12 }, { wch: 22 }, { wch: 28 }, { wch: 13 }, { wch: 12 }, { wch: 40 }, { wch: 60 }, { wch: 24 }, { wch: 10 }, { wch: 12 }, { wch: 17 }];
+        XLSX.utils.book_append_sheet(wb, a, 'Summary');
+        XLSX.utils.book_append_sheet(wb, d, 'By day');
+        XLSX.utils.book_append_sheet(wb, t, 'Trips');
+        XLSX.writeFile(wb, 'safeboda_reconciliation_' + m.branchName.replace(/[^a-z0-9]+/gi, '_') + '_' + m.from + '_to_' + m.to + '.xlsx');
+    }
+    function print(){
+        var m = S.model;
+        if(!m || !m.rows.length) return;
+        var win = window.open('', '_blank');
+        if(!win){ say('Allow pop-ups for this page, then press Print again.', 'warning'); return; }
+        win.document.write(R.printPage(m));
+        win.document.close();
+    }
+
+    // The card goes in once the Statements page exists; the window is built on first use.
+    function start(){ if(!card()) setTimeout(start, 800); }
+    if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+    window.openSafebodaReconciliation = open;
+})();
+</script>
+
 </body>
 </html>
