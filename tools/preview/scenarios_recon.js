@@ -296,6 +296,14 @@ module.exports = {
       await press(page, sleep, '#sfrPrint');
       const pr = await printed(page, outDir, 'recon-print-kenya');
       check('the printed page starts with this branch and carries the same notes', pr.pages >= 1 && String(pr.paper[0]) === ',Kenya (KES),Uganda (UGX)' && pr.heads[1] === 'All trips and their cost, Kenya' && /To check against SafeBoda's statement/.test(pr.html) && /marked delivered by staff/.test(pr.html), { pages: pr.pages, heads: pr.heads.slice(0, 3) });
+      // dates in which the branch on show booked nothing while another branch did
+      await press(page, sleep, '[data-range="lastmonth"]', 700);
+      const ol = await over(page);
+      const empty = await page.evaluate(() => document.getElementById('sfrTable').innerText.trim());
+      check('the branch on show with no trips in the dates keeps its column and says so; the other branch can be turned to', ol.head.join('|') === 'Kenya (KES)|Uganda (UGX)' && String(ol.lines['Trips booked']) === '0,1' && String(ol.lines['SafeBoda cost']) === '0,6,000' && empty === 'No SafeBoda trips were booked for Kenya in these dates.' && (await segs(page, 'data-sfr-branch')).join('|') === 'Kenya*|Uganda', { ol, empty });
+      await press(page, sleep, '[data-sfr-branch="1"]');
+      const ru = await rows(page);
+      check('turned to the other branch: its trip', ru.rows.length === 1 && ru.rows[0][3] === 'HHH88888' && ru.total[1] === '6,000', ru);
     },
   },
 
