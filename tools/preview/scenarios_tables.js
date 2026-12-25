@@ -132,12 +132,18 @@ module.exports = {
       check('all dispatched: scrolling adds rows', (await rows(page, 'allDispatchedTableBody')) === 240, await rows(page, 'allDispatchedTableBody'));
       const totals = await page.evaluate(() => [document.getElementById('allDispatchedPickupCount').textContent, document.getElementById('allDispatchedDeliveryCount').textContent, document.getElementById('allDispatchedTotalCount').textContent].join('/'));
       check('all dispatched: the totals count everything', totals === picked + '/' + delivered + '/' + (picked + delivered), totals);
-      await page.evaluate(() => { document.getElementById('allDispatchedSearchInput').value = 'safeboda'; filterAllDispatched(); });
+      // a SafeBoda delivery, found by its package number: on some days none is among the newest rows on screen
+      const sbRow = await page.evaluate(() => {
+        const p = allDispatchedData.find((x) => x.deliveryProvider === 'safeboda');
+        if (!p) return null;
+        document.getElementById('allDispatchedSearchInput').value = p.packageId; filterAllDispatched();
+        return [...document.querySelectorAll('#allDispatchedTableBody tr')].filter((r) => r.cells.length > 9).map((r) => r.cells[9].innerText.trim());
+      });
       await sleep(300);
       await page.evaluate(() => { document.getElementById('allDispatchedSearchInput').value = ''; filterAllDispatched(); });
       await sleep(300);
       const handler = await page.evaluate(() => [...new Set([...document.querySelectorAll('#allDispatchedTableBody tr')].map((r) => r.cells[9].innerText.trim()))]);
-      check('all dispatched: handler column has names, SafeBoda marked', handler.some((h) => /\(SafeBoda\)$/.test(h)) && !handler.some((h) => /^\+?\d{9,}$/.test(h)), handler);
+      check('all dispatched: handler column has names, SafeBoda marked', !!sbRow && sbRow.length === 1 && /^[A-Z][a-z]+ [A-Z][a-z]+ \(SafeBoda\)$/.test(sbRow[0]) && !handler.some((h) => /^\+?\d{9,}$/.test(h)), { sbRow, handler });
       await shot('all-dispatched');
       await page.evaluate(() => { document.getElementById('allDispatchedModal').style.display = 'none'; });
       console.log('page errors would be listed above this line');

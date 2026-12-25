@@ -36,23 +36,26 @@ script of the page.
 | `open`, `kenya`, `golive`, `shop`, `readonly`, `offline` | Settings → SafeBoda delivery, with a pretend server |
 | `real` | The SafeBoda section against the real server (status only, nothing saved) |
 | `realmonth` | This month's real records through the tables; prints counts only |
-| `recon` | Statements and reports → SafeBoda reconciliation on a made-up day of trips: the figures, the filters, the search, the list by day, the Excel file, the page to print (kept as `out\recon-print.pdf`), other dates, trips from SafeBoda's test server left out, nothing written (34 checks). `reconkenya` is the other branch with the three kinds of trip to look at again (7 checks); `reconsub` checks that a sub-admin has no Statements page |
-| `reconreal` | The real SafeBoda trips through the reconciliation window; prints figures only. `RECON_BRANCH=2` for Kenya, `RECON_FROM` / `RECON_TO` for the dates, `RECON_TRIPS=<file>` to use a saved copy of the trips instead of reading the database |
+| `recon` | Statements and reports → SafeBoda reconciliation on a made-up day of trips: the overview with a column for each branch, the list behind every figure (all trips, completed, not completed, still out, to check; marked delivered by staff on the other branch), turning the lists to the other branch, the search, the totals by day, the Excel file (the overview, a sheet for each list, the days), the page to print with every list (kept as `out\recon-print.pdf`), other dates, trips from SafeBoda's test server left out, nothing written (42 checks). `reconkenya` is the other branch on show, with the three kinds of trip to look at again (8 checks); `reconone` is a person with one branch, who gets that branch only (2 checks); `reconsub` checks that a sub-admin has no Statements page |
+| `reconreal` | The real SafeBoda trips through the reconciliation window; prints the overview and counts only. `RECON_BRANCH=2` to put Kenya on show, `RECON_FROM` / `RECON_TO` for the dates, `RECON_TRIPS=<file>` to use a saved copy of the trips instead of reading the database |
 | `stickers` | Sticker designs: the four choices in Settings, saving one, and what the dashboard then prints (kept, not sent to a printer, and drawn into `out\`); the standard sticker byte for byte as before; a seasonal sticker made for the 4 x 6 inch label (border even all round, the standard inside untouched in the middle) and the position setting that moves it across (47 checks). `stickerslabel` lays a full package out for each design, saves the PDFs a printer would get and counts their pages (`STICKER_SHIFT_MM=-3` to see it moved). `stickersold` on a folder holding an older `index.html` keeps that page's standard sticker for `cmp out\stickers-standard.html out\stickers-standard-old.html` |
 
 ## SafeBoda reconciliation on the real trips
 
 ```
 node real_recon.js [url] [branch] [from] [to]
-node recon_pdf.js <out.pdf> [saved trips.json] ["YYYY-MM-DD HH:MM"]
+node recon_pdf.js <out.pdf> [saved trips.json] ["YYYY-MM-DD HH:MM"] [from YYYY-MM-DD]
 ```
 
 `real_recon.js` opens a dashboard page (the live one by default) against the
 real database with every write switched off, generates the reconciliation
-for a branch and two dates, and prints the figures and what the reading
-downloaded. `recon_pdf.js` makes one PDF for both branches from the day each
-went live to now, with the page's own figures code. Both only read. The PDF
-holds customers' names: save it outside this folder.
+with a branch on show and two dates, and prints the overview, the lists it
+offers and what the reading downloaded. `recon_pdf.js` makes one PDF for
+every branch from the day the first went live to now: the overview, then for
+each branch all trips and their cost, the list behind every figure and the
+totals by day. It is the page the window's Print gives (the same code), with
+page numbers. Both only read. The PDF holds customers' names: save it outside
+this folder.
 
 ## Old page against new page (download)
 

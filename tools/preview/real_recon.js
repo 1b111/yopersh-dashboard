@@ -1,5 +1,6 @@
 // Opens a dashboard page against the REAL database, generates the SafeBoda
-// reconciliation for a branch and two dates, and prints its figures and what
+// reconciliation with a branch on show and two dates, and prints its overview
+// (a column for each branch), the lists it offers and what
 // the reading downloaded. READ-ONLY: every write method of the Firebase
 // library is replaced by a no-op before the page's own scripts run. Prints
 // figures and sizes only, never a customer's details.
@@ -53,20 +54,22 @@ window.__NO_WRITES=true;}catch(e){window.__NO_WRITES_ERROR=String(e);}})();`;
   const before = ws, t0 = Date.now();
   await page.evaluate(() => document.getElementById('sfrGo').click());
   let took = 0;
-  for (let i = 0; i < 120; i++) { await sleep(500); if (await page.evaluate(() => !!document.querySelector('#sfrOut .sfr-tile, #sfrOut .sfr-hint:only-child'))) { took = Date.now() - t0; break; } }
+  for (let i = 0; i < 120; i++) { await sleep(500); if (await page.evaluate(() => !!document.querySelector('#sfrOver, #sfrOut .sfr-hint:only-child'))) { took = Date.now() - t0; break; } }
   const out = await page.evaluate(() => ({
     branch: (document.getElementById('sfrBranch') || {}).textContent,
-    tiles: [...document.querySelectorAll('#sfrOut .sfr-tile')].map((t) => t.querySelector('span').textContent + ': ' + t.querySelector('b').textContent.replace(/^([A-Z]{3})/, '$1 ') + ' (' + t.querySelector('em').textContent + ')'),
+    over: [...document.querySelectorAll('#sfrOver tr')].map((r) => [...r.cells].map((c) => c.textContent).join(' | ')),
+    lists: [...document.querySelectorAll('#sfrOut [data-sfr-show]')].map((b) => b.textContent).join(', '),
     notes: document.querySelectorAll('#sfrOut .sfr-checks li').length,
     rows: document.querySelectorAll('#sfrTable tbody tr').length,
     count: (document.getElementById('sfrCount') || {}).textContent,
-    hint: document.querySelectorAll('#sfrOut .sfr-tile').length ? '' : (document.getElementById('sfrOut') || {}).textContent,
+    hint: document.getElementById('sfrOver') ? '' : (document.getElementById('sfrOut') || {}).textContent,
     blocked: (window.__BLOCKED || []).length,
   }));
   await browser.close();
   console.log(`${URL_} branch ${BRANCH} (${out.branch}), trips booked ${FROM} to ${TO}`);
   console.log(`writes switched off: ${ready.noWrites}; card on Statements: ${ready.card}; script errors: ${errors.length}${errors.length ? ' ' + errors.slice(0, 3).join(' | ') : ''}`);
-  out.tiles.forEach((t) => console.log('  ' + t));
+  out.over.forEach((t) => console.log('  ' + t));
+  if (out.lists) console.log('  lists of the branch on show: ' + out.lists);
   if (out.hint) console.log('  ' + out.hint);
   console.log(`notes to check: ${out.notes}; table: ${out.count} (${out.rows} lines with the total)`);
   console.log(`Generate took ${(took / 1000).toFixed(1)} s and downloaded ${((ws - before) / 1048576).toFixed(2)} MB`);
