@@ -9,7 +9,7 @@
 // Bump CACHE_VERSION on every deploy (any change to this file triggers the browser to
 // install the new worker, purge old caches, and take over).
 
-const CACHE_VERSION = 'yps-dashboard-v12';
+const CACHE_VERSION = 'yps-dashboard-v13';
 const OFFLINE_URLS = ['./', './syfa3.html'];
 
 self.addEventListener('install', event => {
